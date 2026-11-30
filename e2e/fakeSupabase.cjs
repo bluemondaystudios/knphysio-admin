@@ -34,6 +34,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     clinical_notes: [],
     patient_clinical: [],
     treatment_plans: [],
+    exercises: [],
+    home_programmes: [],
+    home_programme_items: [],
     outcome_measures: [],
     invoices: [],
     invoice_lines: [],
@@ -68,6 +71,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       status: 'booked', source: 'phone', encounter_id: null, notes: null, created_at: now(), updated_at: now() }),
     expenses: () => ({ id: uuid(), vat_cents: 0, supplier: null, description: null, payment_method: 'card', receipt_path: null, deleted_at: null, created_at: now(), updated_at: now() }),
     billing_items: () => ({ id: uuid(), tariff_code: null, nappi_code: null, active: true, position: 0, created_at: now(), updated_at: now() }),
+    exercises: () => ({ id: uuid(), body_area: 'general', instructions: '', default_sets: null, default_reps: null, default_hold_seconds: null, default_frequency: null, image_path: null, active: true, created_at: now(), updated_at: now() }),
     encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
   };
 
@@ -245,6 +249,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         clinical_notes: clin ? db.clinical_notes.filter((n) => n.signed_at) : null,
         treatment_plans: clin ? db.treatment_plans : null,
         outcome_measures: clin ? db.outcome_measures : null,
+        home_programmes: clin ? db.home_programmes : null,
+        home_programme_items: clin ? db.home_programme_items : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -290,7 +296,10 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.started_on < b.started_on ? 1 : -1));
       const measures = db.outcome_measures.filter((m) => m.patient_id === p_patient_id)
         .sort((a, b) => (a.measured_on + a.created_at < b.measured_on + b.created_at ? -1 : 1));
-      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures };
+      const programmes = db.home_programmes.filter((hp) => hp.patient_id === p_patient_id)
+        .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.created_at < b.created_at ? 1 : -1))
+        .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position) }));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes };
     },
     save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on }) => {
       clinicianOnly();
@@ -334,6 +343,42 @@ function createFakeSupabase({ today, as = 'doctor' }) {
           side: m.side || null, value: m.value, scale_max: m.scale_max ?? null, unit: m.unit ?? null, notes: null, recorded_by: me.id, created_at: now() });
       }
       return p_measures.length;
+    },
+    save_programme: ({ p_id, p_patient_id, p_plan_id, p_title, p_notes, p_items }) => {
+      clinicianOnly();
+      if (!p_title || !p_title.trim()) throw new DbError('Give the programme a title');
+      if (!Array.isArray(p_items) || p_items.length === 0) throw new DbError('Add at least one exercise');
+      let hp;
+      if (p_id) {
+        hp = db.home_programmes.find((x) => x.id === p_id && x.patient_id === p_patient_id);
+        if (!hp) throw new DbError('Programme not found');
+        if (hp.status !== 'active') throw new DbError('This programme was stopped. Start a new one instead.');
+        Object.assign(hp, { plan_id: p_plan_id ?? null, title: p_title.trim(), notes: p_notes && p_notes.trim() ? p_notes.trim() : null, updated_at: now() });
+        db.home_programme_items = db.home_programme_items.filter((i) => i.programme_id !== p_id);
+      } else {
+        hp = { id: uuid(), patient_id: p_patient_id, plan_id: p_plan_id ?? null, title: p_title.trim(), notes: p_notes && p_notes.trim() ? p_notes.trim() : null,
+          status: 'active', last_shared_at: null, created_by: me.id, created_at: now(), updated_at: now() };
+        db.home_programmes.push(hp);
+      }
+      p_items.forEach((it, i) => db.home_programme_items.push({ id: uuid(), programme_id: hp.id, position: i, exercise_id: it.exercise_id ?? null, name: it.name.trim(),
+        instructions: it.instructions ?? '', image_path: it.image_path ?? null, sets: it.sets ?? null, reps: it.reps ?? null, hold_seconds: it.hold_seconds ?? null,
+        frequency: it.frequency || null, notes: it.notes || null }));
+      return { ...hp };
+    },
+    set_programme_status: ({ p_id, p_status }) => {
+      clinicianOnly();
+      const hp = db.home_programmes.find((x) => x.id === p_id);
+      if (!hp) throw new DbError('Programme not found');
+      hp.status = p_status;
+      return { ...hp };
+    },
+    record_programme_shared: ({ p_id }) => {
+      clinicianOnly();
+      const hp = db.home_programmes.find((x) => x.id === p_id);
+      if (!hp) throw new DbError('Programme not found');
+      hp.last_shared_at = now();
+      log(hp.patient_id, 'share_programme', hp.title);
+      return hp.last_shared_at;
     },
     delete_measure: ({ p_id }) => {
       clinicianOnly();
@@ -450,6 +495,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       if ((method === 'POST' || method === 'PUT') && upload) {
         const key = `${upload[1]}/${decodeURIComponent(upload[2])}`;
         if (storage.has(key) && headers['x-upsert'] !== 'true') return json(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+        if (upload[1] === 'exercise-images' && me.role !== 'clinician') return json(400, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
         if (upload[1] === 'patient-files' && !db.documents.some((d) => d.storage_path === key.slice('patient-files/'.length))) {
           return json(400, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
         }
@@ -508,6 +554,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       }
       if (method === 'GET') {
         if (name === 'access_log' && !me.is_admin) return finish([], select);
+        if (name === 'exercises' && me.role !== 'clinician') return finish([], select);
         let rows = tableRows().filter((r) => filters.every((f) => f(r)));
         rows = applyOrder(rows, u.searchParams.get('order'));
         const limit = u.searchParams.get('limit');
@@ -517,6 +564,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       }
       if (method === 'POST') {
         const input = JSON.parse(body);
+        if (name === 'exercises' && me.role !== 'clinician') throw new DbError('new row violates row-level security policy for table "exercises"', 403, '42501');
+        if (name === 'exercises') for (const r of (Array.isArray(input) ? input : [input])) if (db.exercises.some((e) => e.name.trim().toLowerCase() === String(r.name).trim().toLowerCase())) throw new DbError('duplicate key value violates unique constraint "exercises_name_key"', 409, '23505');
         const created = (Array.isArray(input) ? input : [input]).map((r) => {
           const row = { ...(defaults[name]?.() ?? {}), ...r };
           beforeInsert(name, row);
@@ -532,6 +581,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         if (name === 'practice_settings' && !me.is_admin) return finish([], select);
         if (name === 'staff' && !me.is_admin) return finish([], select);
         if (name === 'billing_items' && !me.is_admin) return finish([], select);
+        if (name === 'exercises' && me.role !== 'clinician') return finish([], select);
         if (name === 'invoices') for (const r of db.invoices.filter((x) => filters.every((f) => f(x)))) {
           if (r.status !== 'draft') throw new DbError(`Invoice ${r.number} is ${r.status}: it cannot be changed. Void it and issue a new one.`);
         }

@@ -425,6 +425,70 @@ select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
 select pg_temp.ok((select jsonb_array_length(r -> 'treatment_plans') = 1 and jsonb_array_length(r -> 'outcome_measures') = 3 from (select backup_restricted_data() r) x),
                   'the physio''s backup includes plans and scores');
 
+-- ===== Physio phase 2: exercise library and home programmes =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from exercises) = 0, 'reception sees no exercise library');
+select pg_temp.expect_error($q$ insert into exercises (name) values ('Bridge') $q$, 'row-level security');
+select pg_temp.expect_error($q$ select save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, 'Knee', null, '[{"name":"x"}]') $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select * from home_programmes $q$, 'permission denied');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+insert into exercises (id, name, body_area, instructions, default_sets, default_reps, image_path) values
+  ('b1000000-0000-0000-0000-000000000001', 'Glute bridge', 'hip', 'Lie on your back, knees bent. Lift your hips.', 3, 10, 'b1000000-0000-0000-0000-000000000001.jpg'),
+  ('b1000000-0000-0000-0000-000000000002', 'Wall squat', 'knee', 'Back against the wall, slide down.', 3, null, null);
+select pg_temp.expect_error($q$ insert into exercises (name) values ('  glute BRIDGE') $q$, 'exercises_name_key');
+select pg_temp.expect_error($q$ update exercises set image_path = '../x.jpg' where id = 'b1000000-0000-0000-0000-000000000002' $q$, 'image_path');
+do $$ declare n int; begin
+  delete from exercises where id = 'b1000000-0000-0000-0000-000000000002';
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0 or n is null, 'exercises cannot be deleted, only retired');
+exception when insufficient_privilege then
+  perform pg_temp.ok(true, 'exercises cannot be deleted, only retired');
+end $$;
+update exercises set active = false where id = 'b1000000-0000-0000-0000-000000000002';
+
+create temp table t_prog (id uuid);
+grant all on t_prog to authenticated;
+insert into t_prog select id from save_programme(null, 'a0000000-0000-0000-0000-000000000001', (select id from t_plan), 'Knee: week 6',
+  'Ice after if sore',
+  '[{"exercise_id":"b1000000-0000-0000-0000-000000000001","name":"Glute bridge","instructions":"Lie on your back.","image_path":"b1000000-0000-0000-0000-000000000001.jpg","sets":3,"reps":12,"frequency":"Once a day"},
+    {"name":"Heel slides","instructions":"Slide the heel towards you.","sets":2,"reps":15,"hold_seconds":5}]');
+select pg_temp.ok((select jsonb_array_length(p -> 'programmes' -> 0 -> 'items') = 2 and p -> 'programmes' -> 0 -> 'items' -> 1 ->> 'name' = 'Heel slides'
+                   from (select patient_clinical_record('a0000000-0000-0000-0000-000000000001') p) x),
+                  'the programme comes back with its exercises in order');
+select pg_temp.expect_error($q$ select save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, 'Empty', null, '[]') $q$, 'at least one exercise');
+select pg_temp.expect_error($q$ select save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, ' ', null, '[{"name":"x"}]') $q$, 'title');
+select pg_temp.expect_error($q$ select save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, 'x', null, '[{"name":"x","sets":50}]') $q$, 'sets');
+select pg_temp.expect_error(format($q$ select save_programme(null, 'a0000000-0000-0000-0000-000000000002', %L, 'x', null, '[{"name":"x"}]') $q$, (select id from t_plan)), 'different patient');
+
+-- Editing replaces the list; the change log keeps the old one
+select save_programme((select id from t_prog), 'a0000000-0000-0000-0000-000000000001', null, 'Knee: week 7', null, '[{"name":"Heel slides","sets":3,"reps":15}]');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'programmes' -> 0 -> 'items')) = 1, 'editing replaces the exercise list');
+select pg_temp.ok(exists (select 1 from audit_log where clinical and table_name = 'home_programme_items' and action = 'DELETE'), 'the old list is in the change log, flagged clinical');
+
+select pg_temp.ok((select record_programme_shared((select id from t_prog))) is not null, 'sharing is recorded');
+select pg_temp.ok(exists (select 1 from access_log where action = 'share_programme' and patient_id = 'a0000000-0000-0000-0000-000000000001' and detail = 'Knee: week 7'),
+                  'sharing a programme is in the access log');
+select pg_temp.ok((select status = 'stopped' from set_programme_status((select id from t_prog), 'stopped')), 'a programme can be stopped');
+select pg_temp.expect_error(format($q$ select save_programme(%L, 'a0000000-0000-0000-0000-000000000001', null, 'x', null, '[{"name":"x"}]') $q$, (select id from t_prog)), 'was stopped');
+select pg_temp.expect_error(format($q$ select set_programme_status(%L, 'deleted') $q$, (select id from t_prog)), 'status_check');
+
+-- Pictures: clinicians upload, nobody deletes; reception can't see them
+insert into storage.objects (bucket_id, name) values ('exercise-images', 'b1000000-0000-0000-0000-000000000001.jpg');
+select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('exercise-images', '../patient.jpg') $q$, 'row-level security');
+do $$ declare n int; begin
+  delete from storage.objects where bucket_id = 'exercise-images';
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0, 'exercise pictures cannot be deleted');
+end $$;
+select pg_temp.ok((select jsonb_array_length(r -> 'home_programmes') = 1 and jsonb_array_length(r -> 'home_programme_items') = 1 from (select backup_restricted_data() r) x),
+                  'the physio''s backup includes programmes');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'exercise-images') = 0, 'reception cannot see exercise pictures');
+select pg_temp.expect_error(format($q$ select record_programme_shared(%L) $q$, (select id from t_prog)), 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select r -> 'home_programmes' = 'null'::jsonb from (select backup_restricted_data() r) x), 'a non-clinical admin''s backup has no programmes');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

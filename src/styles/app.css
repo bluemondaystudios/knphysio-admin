@@ -481,3 +481,18 @@ details > summary { cursor: pointer; min-height: 32px; }
 .scores-table th { font-size: 0.8rem; color: var(--grey); font-weight: 700; }
 .scores-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .pain-btn { transition: none; } }
+
+/* ======================================================================
+   Physio phase 2: exercise library and home programmes
+   ====================================================================== */
+.row-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.exercise-picture { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.exercise-picture img { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); }
+.picker-list { margin: 0; padding: 0; list-style: none; max-height: 55vh; overflow-y: auto; }
+.programme-item { display: grid; gap: 10px; padding: 14px; margin-bottom: 10px; }
+.programme-item-head { display: flex; align-items: center; gap: 10px; }
+.programme-item-head .list-main { flex: 1; min-width: 0; display: grid; }
+.programme-item .row-buttons { display: flex; gap: 2px; }
+.programme-list { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
+.programme-list li { line-height: 1.35; }
+.programme-item-head .list-main strong, .programme-item-head .list-main span { white-space: normal; overflow: visible; text-overflow: clip; }
