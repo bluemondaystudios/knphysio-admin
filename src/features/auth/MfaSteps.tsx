@@ -52,7 +52,7 @@ export function MfaChallenge({ factorId, onDone }: { factorId: string; onDone: (
     <AuthLayout>
       <form className="form" onSubmit={onSubmit} noValidate>
         <h1>Enter your code</h1>
-        <p className="muted">Open your authenticator app and type the 6-digit code for KN Physio Records.</p>
+        <p className="muted">Open your authenticator app and type the 6-digit code for KN Physio Administrative.</p>
         <CodeField value={code} onChange={setCode} />
         {error ? <p className="alert alert-error" role="alert">{error}</p> : null}
         <button type="submit" className="btn btn-primary btn-block" disabled={busy || code.length !== 6}>
@@ -94,7 +94,7 @@ export function MfaEnrol({ onDone }: { onDone: () => void }) {
       for (const f of factors?.all ?? []) {
         if (f.status === 'unverified') await auth.mfa.unenroll({ factorId: f.id });
       }
-      const { data, error } = await auth.mfa.enroll({ factorType: 'totp', friendlyName: `KN Physio Records ${new Date().toISOString().slice(0, 10)}` });
+      const { data, error } = await auth.mfa.enroll({ factorType: 'totp', friendlyName: `KN Physio Administrative ${new Date().toISOString().slice(0, 10)}` });
       if (!active) return;
       if (error || !data) setError(friendlyError(error));
       else setEnrolment({ factorId: data.id, qr: safeSvgDataUrl(data.totp.qr_code), secret: data.totp.secret });

@@ -359,7 +359,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   }
   let verified = false;
   const user = () => ({ id: me.id, email: me.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: ts,
-    factors: [{ id: 'f1', factor_type: 'totp', status: 'verified', friendly_name: 'KN Physio Records', created_at: ts, updated_at: ts }] });
+    factors: [{ id: 'f1', factor_type: 'totp', status: 'verified', friendly_name: 'KN Physio Administrative', created_at: ts, updated_at: ts }] });
 
   function handle({ method, url, headers, body, bodyBuffer }) {
     const u = new URL(url);

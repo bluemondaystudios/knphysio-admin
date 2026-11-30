@@ -1,4 +1,4 @@
--- KN Physio Records: initial schema (Supabase / PostgreSQL 16)
+-- KN Physio Administrative: initial schema (Supabase / PostgreSQL 16)
 --
 -- Patient records, clinical notes, documents, billing, medical aid claims, expenses and appointments
 -- for Kabelo Nyalungu Physiotherapy.

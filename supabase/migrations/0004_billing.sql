@@ -1,4 +1,4 @@
--- KN Physio Records, phase 3: billing support
+-- KN Physio Administrative, phase 3: billing support
 --   * icd10_codes: the SA ICD-10 Master Industry Table (MIT), imported by an admin from the Department of Health file
 --   * billing_items: the practice's own price list (tariff code, description, price)
 --   * visit_billing_codes(): ICD-10 codes from a visit's signed notes, for the invoice (codes only, never note text)

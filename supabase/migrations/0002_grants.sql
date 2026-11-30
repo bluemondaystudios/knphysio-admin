@@ -1,4 +1,4 @@
--- KN Physio Records: table and function rights for signed-in users
+-- KN Physio Administrative: table and function rights for signed-in users
 --
 -- Newer Supabase projects no longer open new tables to the API roles automatically.
 -- These grants say WHICH operations a signed-in user may attempt; the Row Level Security

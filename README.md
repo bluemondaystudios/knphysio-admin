@@ -1,4 +1,4 @@
-# KN Physio Records
+# KN Physio Administrative
 
 Patient records, treatment, billing and practice records for Kabelo Nyalungu Physiotherapy (built from Vitastar Records). It's an installable web app (PWA) backed by Supabase. Built by Blue Monday Studios.
 

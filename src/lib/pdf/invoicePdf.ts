@@ -104,7 +104,7 @@ export function buildInvoicePdf({ invoice, logoDataUrl, compress = true, hideDia
   const title = tax ? 'TAX INVOICE' : 'INVOICE';
 
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress });
-  doc.setProperties({ title: `${tax ? 'Tax invoice' : 'Invoice'} ${invoice.number}`, author: seller.practice_name, creator: 'KN Physio Records' });
+  doc.setProperties({ title: `${tax ? 'Tax invoice' : 'Invoice'} ${invoice.number}`, author: seller.practice_name, creator: 'KN Physio Administrative' });
   const totals = invoiceTotals(invoice);
 
   // ---------- Header ----------

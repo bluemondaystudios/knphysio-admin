@@ -1,4 +1,4 @@
--- KN Physio Records: set up a NEW Supabase database without pasting 1 700 lines (phones can't).
+-- KN Physio Administrative: set up a NEW Supabase database without pasting 1 700 lines (phones can't).
 -- The database downloads supabase/setup/all-migrations.sql from GitHub and runs it, all or nothing.
 -- The link is pinned to one commit, so exactly that reviewed version runs.
 -- Paste this whole snippet into the SQL editor and press Run, once.

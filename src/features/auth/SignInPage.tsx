@@ -50,7 +50,7 @@ export function SignInPage() {
         <button type="submit" className="btn btn-primary btn-block" disabled={!supabase || busy || !email || !password}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        <p className="muted small">Next you'll be asked for a code from your authenticator app. Forgot your password? Ask the practice admin.</p>
+        <p className="muted small">If the practice has switched on authenticator codes, you'll be asked for one next. Forgot your password? Ask the practice admin.</p>
       </form>
     </AuthLayout>
   );

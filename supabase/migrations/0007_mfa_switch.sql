@@ -1,4 +1,4 @@
--- KN Physio Records: the authenticator-app step at sign-in becomes a setting (developer's decision).
+-- KN Physio Administrative: the authenticator-app step at sign-in becomes a setting (developer's decision).
 -- Off by default for now. When an admin turns it on in Settings, everyone must link an authenticator app
 -- and the database again refuses everything without the second step (aal2).
 

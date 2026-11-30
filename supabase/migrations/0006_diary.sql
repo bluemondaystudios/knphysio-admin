@@ -1,4 +1,4 @@
--- KN Physio Records, phase 5: appointments diary
+-- KN Physio Administrative, phase 5: appointments diary
 --   * Diary hours and slot length in practice_settings
 --   * check_in_appointment(): the patient has arrived. Starts the visit (encounter) and links it to the
 --     booking in one step, so a booking and its visit can't get out of step.

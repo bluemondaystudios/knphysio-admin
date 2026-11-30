@@ -14,7 +14,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.png', 'robots.txt', 'icons/apple-touch-icon.png'],
       manifest: {
-        name: 'KN Physio Records',
+        name: 'KN Physio Administrative',
         short_name: 'KN Physio',
         description: 'Patient records, treatment, billing and practice records for Kabelo Nyalungu Physiotherapy',
         start_url: '/',

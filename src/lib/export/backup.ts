@@ -67,7 +67,7 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
   entries.push({
     path: `${root}/README.txt`,
     data: async () => new TextEncoder().encode([
-      'KN Physio Records: full backup',
+      'KN Physio Administrative: full backup',
       `Made: ${meta.generatedAt.toLocaleString('en-ZA', { dateStyle: 'long', timeStyle: 'short' })}`,
       '',
       '  data.json       Every record: settings, staff, patients, medical aid, visits, appointments, invoices',

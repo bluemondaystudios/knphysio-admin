@@ -18,7 +18,7 @@ const QR = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect w
 function fake(page, opts) {
   let verified = false;
   opts.enrolls = 0;
-  const factors = () => (verified || opts.enrolled ? [{ id: 'f1', factor_type: 'totp', status: 'verified', friendly_name: 'KN Physio Records', created_at: '2026-11-30T00:00:00Z', updated_at: '2026-11-30T00:00:00Z' }] : []);
+  const factors = () => (verified || opts.enrolled ? [{ id: 'f1', factor_type: 'totp', status: 'verified', friendly_name: 'KN Physio Administrative', created_at: '2026-11-30T00:00:00Z', updated_at: '2026-11-30T00:00:00Z' }] : []);
   const user = () => ({ id: USER_ID, email: 'doctor@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z', factors: factors() });
   const session = (aal) => {
     // Short-lived tokens make the app refresh its login while the QR code is on screen (the old bug)
@@ -33,7 +33,7 @@ function fake(page, opts) {
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (p === '/auth/v1/token') return json(session(url.searchParams.get('grant_type') === 'refresh_token' && verified ? 'aal2' : 'aal1'));
     if (p === '/auth/v1/user') return json(user());
-    if (p === '/auth/v1/factors' && route.request().method() === 'POST') { opts.enrolls++; return json({ id: 'f1', type: 'totp', friendly_name: 'KN Physio Records', totp: { qr_code: QR, secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/x' } }); }
+    if (p === '/auth/v1/factors' && route.request().method() === 'POST') { opts.enrolls++; return json({ id: 'f1', type: 'totp', friendly_name: 'KN Physio Administrative', totp: { qr_code: QR, secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/x' } }); }
     if (/\/auth\/v1\/factors\/f1\/challenge$/.test(p)) return json({ id: 'c1', type: 'totp', expires_at: Math.floor(Date.now() / 1000) + 300 });
     if (/\/auth\/v1\/factors\/f1\/verify$/.test(p)) {
       const body = JSON.parse(route.request().postData() || '{}');

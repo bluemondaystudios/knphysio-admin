@@ -7,7 +7,7 @@ export function Logo({ size = 'md' }: { size?: 'md' | 'lg' }) {
       <img className="logo-mark" src={logoUrl} alt="" width={size === 'lg' ? 96 : 40} height={size === 'lg' ? 96 : 40} />
       <span className="logo-text">
         <span className="logo-name">KN Physio</span>
-        <span className="logo-tag">Records</span>
+        <span className="logo-tag">Administrative</span>
       </span>
     </span>
   );

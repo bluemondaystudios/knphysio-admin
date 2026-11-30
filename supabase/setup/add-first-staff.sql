@@ -1,4 +1,4 @@
--- KN Physio Records: give the first two logins access. Run AFTER all-migrations.sql, and after creating
+-- KN Physio Administrative: give the first two logins access. Run AFTER all-migrations.sql, and after creating
 -- both logins in Supabase (Authentication → Users → Add user). Replace the two emails below, then Run.
 -- Everyone after these two is added in the app: More → Staff → Add.
 

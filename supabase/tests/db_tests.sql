@@ -2,7 +2,7 @@
 \set QUIET 1
 \pset tuples_only on
 \pset format unaligned
--- KN Physio Records: database rule tests. Last line must be: ALL TESTS PASSED
+-- KN Physio Administrative: database rule tests. Last line must be: ALL TESTS PASSED
 
 create function pg_temp.expect_error(q text, pat text) returns void language plpgsql as $f$
 begin

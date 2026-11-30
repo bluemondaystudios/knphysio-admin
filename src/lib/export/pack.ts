@@ -102,7 +102,7 @@ export function packReadme(data: YearData, generatedAt: Date, r = yearReportOf(d
   const lines = [
     `${s.practice_name}: records for the ${data.fy.label} tax year`,
     `Period: ${formatDate(data.fy.start)} to ${formatDate(data.fy.end)} (${data.fy.start} to ${data.fy.end})`,
-    `Generated: ${generatedAt.toLocaleString('en-ZA', { dateStyle: 'long', timeStyle: 'short' })} by KN Physio Records`,
+    `Generated: ${generatedAt.toLocaleString('en-ZA', { dateStyle: 'long', timeStyle: 'short' })} by KN Physio Administrative`,
     '',
     'WHAT IS IN THIS FOLDER',
     '  summary.csv    Totals for the year: money received (from patients and from medical aids),',

@@ -1,4 +1,4 @@
--- KN Physio Records, phase 4: backups
+-- KN Physio Administrative, phase 4: backups
 --   * backup_restricted_data(): what only some people may copy into a backup. Admins get the documents index
 --     (administrative kinds only, unless they are clinicians); clinician-admins also get the clinical summary and
 --     signed notes. Including clinical data is logged in access_log.
