@@ -19,6 +19,7 @@ export interface Patient {
   next_of_kin_phone: string | null;
   next_of_kin_relationship: string | null;
   admin_notes: string | null;
+  referrer_id: string | null;
   archived: boolean;
   created_at: string;
   updated_at: string;
@@ -149,6 +150,7 @@ export interface ClinicalRecord {
   plans: TreatmentPlan[];
   measures: OutcomeMeasure[];
   programmes: HomeProgramme[];
+  letters: ReportLetter[];
 }
 
 export interface AccessLogEntry {
@@ -318,6 +320,7 @@ export interface TreatmentPlan {
   status: PlanStatus;
   ended_on: string | null;
   outcome_summary: string | null;
+  referrer_id: string | null;
   created_at: string;
   updated_at: string;
   /** Visits since the plan started (until it ended), counted by the database */
@@ -391,4 +394,61 @@ export interface HomeProgramme {
   created_at: string;
   updated_at: string;
   items: (ProgrammeItem & { id: string; position: number })[];
+}
+
+export interface Referrer {
+  id: string;
+  name: string;
+  profession: string | null;
+  practice: string | null;
+  practice_no: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type LetterKind = 'progress' | 'discharge';
+export type LetterTextKey = 'to_note' | 'findings' | 'treatment' | 'progress' | 'recommendations';
+
+export interface LetterScore {
+  kind: MeasureKind;
+  label: string;
+  side: 'left' | 'right' | null;
+  unit: string | null;
+  first_value: number;
+  first_on: string;
+  last_value: number;
+  last_on: string;
+  count: number;
+}
+
+/** Everything a letter prints, frozen when it was written */
+export interface LetterSnapshot {
+  practice: { practice_name: string; practice_no: string | null; address: string | null; phone: string | null; email: string | null };
+  author: { name: string; hpcsa_no: string | null } | null;
+  patient: { first_name: string; last_name: string; file_no: string | null; date_of_birth: string | null; id_number: string | null };
+  referrer: Omit<Referrer, 'active' | 'created_at' | 'updated_at'> | null;
+  plan: {
+    condition: string; icd10_codes: string[]; goals: string | null; planned_sessions: number | null; started_on: string;
+    status: PlanStatus; ended_on: string | null; outcome_summary: string | null; sessions_done: number;
+    first_visit: string | null; last_visit: string | null;
+  } | null;
+  scores: LetterScore[];
+  text: Partial<Record<LetterTextKey, string>>;
+}
+
+export interface ReportLetter {
+  id: string;
+  patient_id: string;
+  plan_id: string | null;
+  referrer_id: string | null;
+  kind: LetterKind;
+  letter_date: string;
+  snapshot: LetterSnapshot;
+  author: string;
+  created_at: string;
+  last_sent_at: string | null;
 }

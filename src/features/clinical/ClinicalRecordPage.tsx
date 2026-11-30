@@ -18,6 +18,7 @@ import { EmptyState } from '../../ui/EmptyState';
 import { KIND_LABELS } from './VisitsSection';
 import { TreatmentSection } from './TreatmentSection';
 import { ProgrammesSection } from '../exercises/ProgrammesSection';
+import { LettersSection } from '../referrals/LettersSection';
 
 function SummaryForm({ patientId, summary, onDone }: { patientId: string; summary: ClinicalSummary | null; onDone: () => void }) {
   const online = useOnline();
@@ -128,9 +129,11 @@ export function ClinicalRecordPage() {
         </dl>
       </section>
 
-      <TreatmentSection patientId={p.id} plans={record.data.plans ?? []} measures={record.data.measures ?? []} />
+      <TreatmentSection patientId={p.id} patientReferrer={p.referrer_id ?? null} plans={record.data.plans ?? []} measures={record.data.measures ?? []} />
 
       <ProgrammesSection patient={p} programmes={record.data.programmes ?? []} />
+
+      <LettersSection patientId={p.id} letters={record.data.letters ?? []} />
 
       <section className="section">
         <h2>Notes</h2>

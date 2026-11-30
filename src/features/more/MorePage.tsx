@@ -9,6 +9,7 @@ import { Icon, type IconName } from '../../ui/Icon';
 const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean; phoneOnly?: boolean; clinicianOnly?: boolean }[] = [
   { label: 'Billing', icon: 'invoice', hint: 'Invoices, payments and medical aid claims', to: '/billing', phoneOnly: true },
   { label: 'Exercise library', icon: 'person', hint: 'Exercises for home programmes (clinicians)', to: '/exercises', clinicianOnly: true },
+  { label: 'Referring practitioners', icon: 'users', hint: 'Doctors who send patients, for referrals and letters', to: '/referrers' },
   { label: 'Settings', icon: 'settings', hint: 'Practice, bank, VAT and ICD-10 list', to: '/settings' },
   { label: 'Price list', icon: 'invoice', hint: 'Usual fees with tariff codes', to: '/settings/prices' },
   { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role', to: '/staff' },

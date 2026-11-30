@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router';
-import { usePatient, useSavePatient } from '../../lib/api';
+import { usePatient, useReferrers, useSavePatient } from '../../lib/api';
+import { referrerLabel } from '../referrals/ReferrersPage';
 import { friendlyError } from '../../lib/supabase';
 import { ageSex, patientName } from '../../lib/patientDisplay';
 import { formatDate, todayISO } from '../../lib/dates';
@@ -30,6 +31,7 @@ export function PatientDetail() {
   const staff = useStaff();
   const q = usePatient(id);
   const save = useSavePatient();
+  const referrers = useReferrers();
   if (q.isError) return <p className="alert alert-error">Couldn't load this patient. {friendlyError(q.error)}</p>;
   if (!q.data) return <div className="page" aria-busy="true" />;
   const p = q.data;
@@ -84,6 +86,7 @@ export function PatientDetail() {
           <Row label="Address" value={p.address} />
           <Row label="Language" value={p.language} />
           <Row label="Next of kin" value={[p.next_of_kin_name, p.next_of_kin_relationship && `(${p.next_of_kin_relationship})`, p.next_of_kin_phone].filter(Boolean).join(' ') || null} />
+          <Row label="Referred by" value={(() => { const r = referrers.data?.find((x) => x.id === p.referrer_id); return r ? referrerLabel(r) : null; })()} />
           <Row label="Admin notes" value={p.admin_notes} />
           <Row label="Registered" value={formatDate(p.created_at.slice(0, 10))} />
         </dl>

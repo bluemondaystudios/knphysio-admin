@@ -13,7 +13,7 @@ export const sampleSettings: PracticeSettings = {
 export const samplePatient: Patient = {
   id: 'p1', file_no: 'KN-00001', first_name: 'Thandi', last_name: 'Example', preferred_name: null, id_number: '8001010009082', passport_no: null,
   date_of_birth: '1980-01-01', sex: 'female', phone: '082 000 0001', alt_phone: null, email: null, address: '1 Example Street, Boksburg',
-  language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, archived: false,
+  language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, referrer_id: null, archived: false,
   created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
 };
 

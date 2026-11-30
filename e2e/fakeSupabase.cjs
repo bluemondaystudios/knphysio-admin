@@ -35,6 +35,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     patient_clinical: [],
     treatment_plans: [],
     exercises: [],
+    referrers: [],
+    report_letters: [],
     home_programmes: [],
     home_programme_items: [],
     outcome_measures: [],
@@ -58,7 +60,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
 
   const defaults = {
     patients: () => ({ id: uuid(), preferred_name: null, id_number: null, passport_no: null, date_of_birth: null, sex: null, phone: null, alt_phone: null, email: null,
-      address: null, language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, archived: false, created_at: now(), updated_at: now() }),
+      address: null, language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, referrer_id: null, archived: false, created_at: now(), updated_at: now() }),
     medical_aid_memberships: () => ({ id: uuid(), plan: null, dependant_code: null, is_main_member: true, main_member_name: null, main_member_id_number: null, main_member_phone: null, valid_from: null, valid_to: null, created_at: now(), updated_at: now() }),
     schemes: () => ({ id: uuid(), active: true }),
     invoices: () => ({ id: uuid(), seq: null, number: null, status: 'draft', encounter_id: null, bill_to: 'patient', membership_id: null, patient_snapshot: null,
@@ -71,6 +73,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       status: 'booked', source: 'phone', encounter_id: null, notes: null, created_at: now(), updated_at: now() }),
     expenses: () => ({ id: uuid(), vat_cents: 0, supplier: null, description: null, payment_method: 'card', receipt_path: null, deleted_at: null, created_at: now(), updated_at: now() }),
     billing_items: () => ({ id: uuid(), tariff_code: null, nappi_code: null, active: true, position: 0, created_at: now(), updated_at: now() }),
+    referrers: () => ({ id: uuid(), profession: null, practice: null, practice_no: null, phone: null, email: null, address: null, active: true, created_at: now(), updated_at: now() }),
     exercises: () => ({ id: uuid(), body_area: 'general', instructions: '', default_sets: null, default_reps: null, default_hold_seconds: null, default_frequency: null, image_path: null, active: true, created_at: now(), updated_at: now() }),
     encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
   };
@@ -251,6 +254,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         outcome_measures: clin ? db.outcome_measures : null,
         home_programmes: clin ? db.home_programmes : null,
         home_programme_items: clin ? db.home_programme_items : null,
+        report_letters: clin ? db.report_letters : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -299,9 +303,10 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       const programmes = db.home_programmes.filter((hp) => hp.patient_id === p_patient_id)
         .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.created_at < b.created_at ? 1 : -1))
         .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position) }));
-      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes };
+      const letters = db.report_letters.filter((l) => l.patient_id === p_patient_id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters };
     },
-    save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on }) => {
+    save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on, p_referrer_id }) => {
       clinicianOnly();
       if (!p_condition || !p_condition.trim()) throw new DbError('Say what condition is being treated');
       const fields = { condition: p_condition.trim(), icd10_codes: p_icd10_codes ?? [], goals: p_goals && p_goals.trim() ? p_goals.trim() : null, planned_sessions: p_planned_sessions ?? null };
@@ -309,10 +314,10 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         const tp = db.treatment_plans.find((x) => x.id === p_id && x.patient_id === p_patient_id);
         if (!tp) throw new DbError('Treatment plan not found');
         if (tp.status !== 'active') throw new DbError('This plan has ended. Reopen it before changing it.');
-        Object.assign(tp, fields, { started_on: p_started_on ?? tp.started_on, updated_at: now() });
+        Object.assign(tp, fields, { started_on: p_started_on ?? tp.started_on, referrer_id: p_referrer_id ?? null, updated_at: now() });
         return { ...tp };
       }
-      const tp = { id: uuid(), patient_id: p_patient_id, ...fields, started_on: p_started_on ?? today, status: 'active', ended_on: null, outcome_summary: null, created_by: me.id, created_at: now(), updated_at: now() };
+      const tp = { id: uuid(), patient_id: p_patient_id, ...fields, referrer_id: p_referrer_id ?? db.patients.find((x) => x.id === p_patient_id)?.referrer_id ?? null, started_on: p_started_on ?? today, status: 'active', ended_on: null, outcome_summary: null, created_by: me.id, created_at: now(), updated_at: now() };
       db.treatment_plans.push(tp);
       return { ...tp };
     },
@@ -379,6 +384,47 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       hp.last_shared_at = now();
       log(hp.patient_id, 'share_programme', hp.title);
       return hp.last_shared_at;
+    },
+    create_report_letter: ({ p_patient_id, p_plan_id, p_kind, p_referrer_id, p_letter_date, p_text, p_include_scores }) => {
+      clinicianOnly();
+      const text = Object.fromEntries(Object.entries(p_text ?? {}).filter(([k, v]) => ['to_note', 'findings', 'treatment', 'progress', 'recommendations'].includes(k) && String(v).trim()).map(([k, v]) => [k, String(v).trim()]));
+      if (!Object.keys(text).length && !p_plan_id) throw new DbError('Write something in the letter, or link it to a treatment plan');
+      const p = db.patients.find((x) => x.id === p_patient_id);
+      const tp = p_plan_id ? db.treatment_plans.find((x) => x.id === p_plan_id && x.patient_id === p_patient_id) : null;
+      if (p_plan_id && !tp) throw new DbError('That treatment plan belongs to a different patient');
+      const day = (iso) => new Date(new Date(iso).getTime() + 2 * 3600_000).toISOString().slice(0, 10);
+      const visits = tp ? db.encounters.filter((e) => e.patient_id === p_patient_id && day(e.seen_at) >= tp.started_on && (!tp.ended_on || day(e.seen_at) <= tp.ended_on)).map((e) => day(e.seen_at)).sort() : [];
+      const groups = new Map();
+      if (tp && p_include_scores !== false) for (const m of db.outcome_measures.filter((x) => x.plan_id === tp.id).sort((a, b) => (a.measured_on + a.created_at < b.measured_on + b.created_at ? -1 : 1))) {
+        const k = `${m.kind}|${m.label.toLowerCase()}|${m.side ?? ''}`;
+        const g = groups.get(k) ?? { kind: m.kind, label: m.label, side: m.side, unit: m.unit, first_value: m.value, first_on: m.measured_on, count: 0 };
+        Object.assign(g, { last_value: m.value, last_on: m.measured_on, count: g.count + 1 });
+        groups.set(k, g);
+      }
+      const st = settings();
+      const ref = db.referrers.find((x) => x.id === p_referrer_id);
+      const snapshot = {
+        practice: { practice_name: st.practice_name, practice_no: st.practice_no, address: st.address, phone: st.phone, email: st.email },
+        author: { name: me.display_name, hpcsa_no: db.staff.find((x) => x.user_id === me.id)?.hpcsa_no ?? null },
+        patient: { first_name: p.first_name, last_name: p.last_name, file_no: p.file_no, date_of_birth: p.date_of_birth, id_number: p.id_number },
+        referrer: ref ? (({ active, created_at, updated_at, ...rest }) => rest)(ref) : null,
+        plan: tp ? { condition: tp.condition, icd10_codes: tp.icd10_codes, goals: tp.goals, planned_sessions: tp.planned_sessions, started_on: tp.started_on, status: tp.status,
+          ended_on: tp.ended_on, outcome_summary: tp.outcome_summary, sessions_done: visits.length, first_visit: visits[0] ?? null, last_visit: visits[visits.length - 1] ?? null } : null,
+        scores: [...groups.values()],
+        text,
+      };
+      const l = { id: uuid(), patient_id: p_patient_id, plan_id: p_plan_id ?? null, referrer_id: p_referrer_id ?? null, kind: p_kind, letter_date: p_letter_date ?? today, snapshot, author: me.id, created_at: now(), last_sent_at: null };
+      db.report_letters.push(l);
+      log(p_patient_id, 'create_report', `${p_kind} report`);
+      return { ...l };
+    },
+    record_letter_sent: ({ p_id }) => {
+      clinicianOnly();
+      const l = db.report_letters.find((x) => x.id === p_id);
+      if (!l) throw new DbError('Letter not found');
+      l.last_sent_at = now();
+      log(l.patient_id, 'send_report', `${l.kind} report`);
+      return l.last_sent_at;
     },
     delete_measure: ({ p_id }) => {
       clinicianOnly();

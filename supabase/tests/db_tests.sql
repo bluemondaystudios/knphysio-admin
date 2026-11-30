@@ -489,6 +489,58 @@ select pg_temp.expect_error(format($q$ select record_programme_shared(%L) $q$, (
 select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
 select pg_temp.ok((select r -> 'home_programmes' = 'null'::jsonb from (select backup_restricted_data() r) x), 'a non-clinical admin''s backup has no programmes');
 
+-- ===== Physio phase 3: referrers and report letters =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+insert into referrers (id, name, profession, practice, phone, email) values
+  ('70000000-0000-0000-0000-000000000001', 'Dr A.H. Narotam', 'GP', 'Vitastar Medical Centre', '010 500 0323', 'info@example.com');
+update patients set referrer_id = '70000000-0000-0000-0000-000000000001' where id = 'a0000000-0000-0000-0000-000000000001';
+select pg_temp.ok((select referrer_id is not null from patients where id = 'a0000000-0000-0000-0000-000000000001'), 'reception records who referred a patient');
+do $$ declare n int; begin
+  delete from referrers;
+  get diagnostics n = row_count;
+  perform pg_temp.ok(false, 'referrers must not be deletable');
+exception when insufficient_privilege then
+  perform pg_temp.ok(true, 'referrers cannot be deleted, only retired');
+end $$;
+select pg_temp.expect_error($q$ select create_report_letter('a0000000-0000-0000-0000-000000000001', null, 'progress', null, current_date, '{"treatment":"x"}') $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select * from report_letters $q$, 'permission denied');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select referrer_id = '70000000-0000-0000-0000-000000000001'
+                   from save_plan(null, 'a0000000-0000-0000-0000-000000000001', 'Neck pain', '{}', null, 4, current_date)),
+                  'a new plan takes the patient''s referrer');
+create temp table t_letter (id uuid);
+grant all on t_letter to authenticated;
+insert into t_letter select id from create_report_letter('a0000000-0000-0000-0000-000000000001', (select id from t_plan), 'discharge',
+  '70000000-0000-0000-0000-000000000001', current_date,
+  '{"treatment":"Manual therapy, core programme.","recommendations":"Continue home exercises.","progress":"  ","sneaky":"x"}');
+select pg_temp.ok((select snapshot #>> '{referrer,name}' = 'Dr A.H. Narotam' and snapshot #>> '{plan,condition}' like 'Mechanical low back pain%'
+                          and snapshot #>> '{author,name}' = 'Dr Test' and snapshot #>> '{patient,last_name}' is not null
+                          and snapshot -> 'text' = '{"treatment":"Manual therapy, core programme.","recommendations":"Continue home exercises."}'::jsonb
+                          and jsonb_array_length(snapshot -> 'scores') = 3
+                          and (snapshot #>> '{plan,sessions_done}')::int >= 1
+                   from (select (jsonb_array_elements(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'letters') -> 'snapshot') snapshot) x), 'the letter freezes practice, physio, patient, referrer, plan, sessions, scores and only the known text fields');
+select pg_temp.ok((select (s ->> 'last_value')::numeric = 3 and (s ->> 'first_on')::date <= (s ->> 'last_on')::date
+                   from (select jsonb_array_elements(l -> 'snapshot' -> 'scores') s
+                         from (select jsonb_array_elements(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'letters') l) y) x
+                   where s ->> 'kind' = 'pain'), 'scores show the first and latest value of each measure');
+select pg_temp.ok(exists (select 1 from access_log where action = 'create_report' and detail = 'discharge report'), 'writing a letter is logged');
+select pg_temp.ok((select record_letter_sent((select id from t_letter))) is not null, 'sending is recorded');
+select pg_temp.ok(exists (select 1 from access_log where action = 'send_report'), 'sending a letter is logged');
+select pg_temp.expect_error($q$ select create_report_letter('a0000000-0000-0000-0000-000000000001', null, 'progress', null, current_date, '{}') $q$, 'Write something');
+select pg_temp.expect_error($q$ select create_report_letter('a0000000-0000-0000-0000-000000000001', null, 'referral', null, current_date, '{"treatment":"x"}') $q$, 'progress report or a discharge');
+select pg_temp.expect_error($q$ select create_report_letter('a0000000-0000-0000-0000-000000000001', null, 'progress', null, current_date + 1, '{"treatment":"x"}') $q$, 'future');
+select pg_temp.expect_error(format($q$ select create_report_letter('a0000000-0000-0000-0000-000000000002', %L, 'progress', null, current_date, '{}') $q$, (select id from t_plan)), 'different patient');
+reset role;
+select pg_temp.expect_error(format($q$ update report_letters set kind = 'progress' where id = %L $q$, (select id from t_letter)), 'cannot be changed');
+select pg_temp.expect_error(format($q$ delete from report_letters where id = %L $q$, (select id from t_letter)), 'Letters are kept');
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select r -> 'report_letters' = 'null'::jsonb from (select backup_restricted_data() r) x), 'a non-clinical admin''s backup has no letters');
+select pg_temp.ok(not exists (select 1 from audit_log where table_name = 'report_letters'), 'a non-clinical admin cannot see letter changes');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select jsonb_array_length(r -> 'report_letters') = 1 from (select backup_restricted_data() r) x), 'the physio''s backup includes letters');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

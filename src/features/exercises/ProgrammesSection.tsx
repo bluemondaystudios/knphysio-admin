@@ -12,21 +12,7 @@ import { whatsAppLink } from '../../lib/whatsapp';
 import type { HomeProgramme, Patient } from '../../lib/types';
 import { EmptyState } from '../../ui/EmptyState';
 import { Icon } from '../../ui/Icon';
-import logoUrl from '../../assets/logo.png';
-
-async function logoDataUrl(): Promise<string | undefined> {
-  try {
-    const blob = await (await fetch(logoUrl)).blob();
-    return await new Promise((resolve) => {
-      const r = new FileReader();
-      r.onload = () => resolve(r.result as string);
-      r.onerror = () => resolve(undefined);
-      r.readAsDataURL(blob);
-    });
-  } catch {
-    return undefined;
-  }
-}
+import { logoDataUrl } from '../../lib/logo';
 
 function ProgrammeCard({ programme, patient }: { programme: HomeProgramme; patient: Patient }) {
   const online = useOnline();

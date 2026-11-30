@@ -1,3 +1,5 @@
+import { LetterEditorPage } from './features/referrals/LetterEditorPage';
+import { ReferrersPage } from './features/referrals/ReferrersPage';
 import { ExerciseLibraryPage } from './features/exercises/ExerciseLibraryPage';
 import { ProgrammeEditorPage } from './features/exercises/ProgrammeEditorPage';
 import { createHashRouter, Navigate } from 'react-router';
@@ -47,6 +49,8 @@ export const router = createHashRouter([
       { path: 'patients/:id/programmes/new', element: <ProgrammeEditorPage /> },
       { path: 'patients/:id/programmes/:programmeId', element: <ProgrammeEditorPage /> },
       { path: 'exercises', element: <ExerciseLibraryPage /> },
+      { path: 'patients/:id/letters/new', element: <LetterEditorPage /> },
+      { path: 'referrers', element: <ReferrersPage /> },
       { path: 'access-log', element: <AccessLogPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'staff', element: <StaffPage /> },

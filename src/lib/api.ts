@@ -3,6 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
+import type { LetterKind, LetterTextKey, Referrer, ReportLetter } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -11,7 +12,7 @@ import { receiptPath } from './receipts';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
-  'id,file_no,first_name,last_name,preferred_name,id_number,passport_no,date_of_birth,sex,phone,alt_phone,email,address,language,next_of_kin_name,next_of_kin_phone,next_of_kin_relationship,admin_notes,archived,created_at,updated_at';
+  'id,file_no,first_name,last_name,preferred_name,id_number,passport_no,date_of_birth,sex,phone,alt_phone,email,address,language,next_of_kin_name,next_of_kin_phone,next_of_kin_relationship,admin_notes,referrer_id,archived,created_at,updated_at';
 
 // ---------------------------------------------------------------------------
 // Patients
@@ -430,6 +431,7 @@ export interface PlanInput {
   goals: string;
   plannedSessions: number | null;
   startedOn: string;
+  referrerId: string | null;
 }
 
 export function useSavePlan() {
@@ -438,7 +440,7 @@ export function useSavePlan() {
     mutationFn: async (v: PlanInput) => {
       const { data, error } = await requireSupabase().rpc('save_plan', {
         p_id: v.id, p_patient_id: v.patientId, p_condition: v.condition, p_icd10_codes: v.icd10, p_goals: v.goals,
-        p_planned_sessions: v.plannedSessions, p_started_on: v.startedOn,
+        p_planned_sessions: v.plannedSessions, p_started_on: v.startedOn, p_referrer_id: v.referrerId,
       });
       if (error) throw error;
       return data as TreatmentPlan;
@@ -604,6 +606,58 @@ export function useSetProgrammeStatus() {
 /** Logs that the programme left the app (shared or downloaded). */
 export async function recordProgrammeShared(id: string): Promise<void> {
   const { error } = await requireSupabase().rpc('record_programme_shared', { p_id: id });
+  if (error) throw error;
+}
+
+// ---------------------------------------------------------------------------
+// Referring practitioners (any staff) and report letters (clinical: logged functions)
+// ---------------------------------------------------------------------------
+
+export function useReferrers() {
+  return useQuery({
+    queryKey: ['referrers'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('referrers').select('*').order('name');
+      if (error) throw error;
+      return data as Referrer[];
+    },
+  });
+}
+
+export type ReferrerInput = Pick<Referrer, 'name' | 'profession' | 'practice' | 'practice_no' | 'phone' | 'email' | 'address' | 'active'>;
+
+export function useSaveReferrer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, values }: { id?: string; values: ReferrerInput }) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('referrers').update(values).eq('id', id) : sb.from('referrers').insert(values);
+      const { data, error } = await q.select('*').single();
+      if (error) throw error;
+      return data as Referrer;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['referrers'] }),
+  });
+}
+
+export function useCreateLetter() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { patientId: string; planId: string | null; kind: LetterKind; referrerId: string | null; letterDate: string; text: Partial<Record<LetterTextKey, string>>; includeScores: boolean }) => {
+      const { data, error } = await requireSupabase().rpc('create_report_letter', {
+        p_patient_id: v.patientId, p_plan_id: v.planId, p_kind: v.kind, p_referrer_id: v.referrerId, p_letter_date: v.letterDate,
+        p_text: v.text, p_include_scores: v.includeScores,
+      });
+      if (error) throw error;
+      return data as ReportLetter;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+/** Logs that a letter left the app (shared or downloaded). */
+export async function recordLetterSent(id: string): Promise<void> {
+  const { error } = await requireSupabase().rpc('record_letter_sent', { p_id: id });
   if (error) throw error;
 }
 
