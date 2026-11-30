@@ -429,3 +429,55 @@ details > summary { cursor: pointer; min-height: 32px; }
 }
 @media (min-width: 900px) { .phone-only { display: none; } }
 @media (min-width: 900px) { .week-head { flex-direction: column; align-items: flex-start; gap: 2px; } }
+
+/* ======================================================================
+   Physio phase 1: treatment plans and progress
+   ====================================================================== */
+.pill-blue { background: var(--primary); }
+.plans { display: grid; gap: 12px; }
+.plan { display: grid; gap: 10px; padding: 16px; border-left: 4px solid var(--primary); }
+.plan-ended { border-left-color: var(--line); }
+.plan-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.plan-head h3 { margin: 0; font-size: 1.05rem; }
+.plan-sessions { display: grid; gap: 6px; }
+.plan-label { margin: 0 0 2px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; }
+.plan .pre { margin: 0; }
+.segmented-2 { grid-template-columns: repeat(2, 1fr); }
+
+.score-group { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.score-group legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
+.pain-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px; }
+.pain-btn {
+  min-height: var(--tap); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--white);
+  font: inherit; font-weight: 700; cursor: pointer; transition: background 150ms ease;
+}
+.pain-btn.is-active { background: var(--primary); border-color: var(--primary); color: var(--white); }
+.rom-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 64px var(--tap); gap: 6px; align-items: center; }
+.fn-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px var(--tap); gap: 6px; align-items: center; }
+.fn-row label { line-height: 1.25; }
+
+.charts { display: grid; gap: 12px; }
+@media (min-width: 900px) { .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.chart { margin: 0; padding: 14px 14px 8px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
+.chart-head { display: grid; gap: 2px; margin-bottom: 6px; }
+.chart-plot { position: relative; }
+.chart-plot svg { display: block; touch-action: pan-y; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-axis { fill: var(--grey); font-size: 11px; }
+.chart-line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-dot { fill: var(--primary); stroke: var(--white); stroke-width: 2; }
+.chart-crosshair { stroke: var(--grey); stroke-width: 1; }
+.chart-value { fill: var(--text); font-size: 12px; font-weight: 700; }
+.chart-tip {
+  position: absolute; transform: translate(-50%, -100%); pointer-events: none; display: grid; gap: 0;
+  padding: 6px 10px; border-radius: 8px; background: var(--navy-deep); color: var(--white); font-size: 0.82rem; white-space: nowrap;
+  box-shadow: var(--shadow);
+}
+.scores-table { margin-top: 12px; padding: 0; overflow: hidden; }
+.scores-table summary { padding: 14px 16px; font-weight: 700; cursor: pointer; min-height: var(--tap); }
+.table-wrap { overflow-x: auto; }
+.scores-table table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.scores-table th, .scores-table td { padding: 8px 16px; border-top: 1px solid var(--line); text-align: left; }
+.scores-table th { font-size: 0.8rem; color: var(--grey); font-weight: 700; }
+.scores-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .pain-btn { transition: none; } }

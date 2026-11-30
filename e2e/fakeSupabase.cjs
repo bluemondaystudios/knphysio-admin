@@ -33,6 +33,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     encounters: [],
     clinical_notes: [],
     patient_clinical: [],
+    treatment_plans: [],
+    outcome_measures: [],
     invoices: [],
     invoice_lines: [],
     payments: [],
@@ -241,6 +243,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         documents: db.documents.filter((d) => clin || !isClinicalKind(d.kind)),
         patient_clinical: clin ? db.patient_clinical : null,
         clinical_notes: clin ? db.clinical_notes.filter((n) => n.signed_at) : null,
+        treatment_plans: clin ? db.treatment_plans : null,
+        outcome_measures: clin ? db.outcome_measures : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -279,7 +283,65 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         .filter((n) => n.patient_id === p_patient_id && (n.signed_at || n.author === me.id))
         .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
         .map((n) => ({ ...n, author_name: authorName(n.author) }));
-      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes };
+      const day = (iso) => new Date(new Date(iso).getTime() + 2 * 3600_000).toISOString().slice(0, 10); // Johannesburg date
+      const plans = db.treatment_plans
+        .filter((tp) => tp.patient_id === p_patient_id)
+        .map((tp) => ({ ...tp, sessions_done: db.encounters.filter((e) => e.patient_id === p_patient_id && day(e.seen_at) >= tp.started_on && (!tp.ended_on || day(e.seen_at) <= tp.ended_on)).length }))
+        .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.started_on < b.started_on ? 1 : -1));
+      const measures = db.outcome_measures.filter((m) => m.patient_id === p_patient_id)
+        .sort((a, b) => (a.measured_on + a.created_at < b.measured_on + b.created_at ? -1 : 1));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures };
+    },
+    save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on }) => {
+      clinicianOnly();
+      if (!p_condition || !p_condition.trim()) throw new DbError('Say what condition is being treated');
+      const fields = { condition: p_condition.trim(), icd10_codes: p_icd10_codes ?? [], goals: p_goals && p_goals.trim() ? p_goals.trim() : null, planned_sessions: p_planned_sessions ?? null };
+      if (p_id) {
+        const tp = db.treatment_plans.find((x) => x.id === p_id && x.patient_id === p_patient_id);
+        if (!tp) throw new DbError('Treatment plan not found');
+        if (tp.status !== 'active') throw new DbError('This plan has ended. Reopen it before changing it.');
+        Object.assign(tp, fields, { started_on: p_started_on ?? tp.started_on, updated_at: now() });
+        return { ...tp };
+      }
+      const tp = { id: uuid(), patient_id: p_patient_id, ...fields, started_on: p_started_on ?? today, status: 'active', ended_on: null, outcome_summary: null, created_by: me.id, created_at: now(), updated_at: now() };
+      db.treatment_plans.push(tp);
+      return { ...tp };
+    },
+    set_plan_status: ({ p_id, p_status, p_outcome_summary, p_ended_on }) => {
+      clinicianOnly();
+      const tp = db.treatment_plans.find((x) => x.id === p_id);
+      if (!tp) throw new DbError('Treatment plan not found');
+      if (p_status === 'active') Object.assign(tp, { status: 'active', ended_on: null });
+      else {
+        const end = p_ended_on ?? today;
+        if (end < tp.started_on) throw new DbError('A plan cannot end before it started');
+        Object.assign(tp, { status: p_status, ended_on: end, outcome_summary: p_outcome_summary && p_outcome_summary.trim() ? p_outcome_summary.trim() : tp.outcome_summary });
+      }
+      tp.updated_at = now();
+      return { ...tp };
+    },
+    add_measures: ({ p_patient_id, p_plan_id, p_measured_on, p_measures }) => {
+      clinicianOnly();
+      if (p_measured_on > today) throw new DbError('Scores cannot be dated in the future');
+      if (!Array.isArray(p_measures) || p_measures.length === 0) throw new DbError('Enter at least one score');
+      for (const m of p_measures) {
+        if (m.kind === 'pain' && !(m.value >= 0 && m.value <= 10)) throw new DbError('new row violates check constraint "pain_is_0_to_10"');
+        if (m.kind === 'rom' && !(m.value >= -30 && m.value <= 360)) throw new DbError('new row violates check constraint "rom_in_degrees"');
+        if (m.scale_max != null && !(m.value >= 0 && m.value <= m.scale_max)) throw new DbError('new row violates check constraint "score_within_scale"');
+      }
+      for (const m of p_measures) {
+        db.outcome_measures.push({ id: uuid(), patient_id: p_patient_id, plan_id: p_plan_id ?? null, measured_on: p_measured_on ?? today, kind: m.kind, label: m.label.trim(),
+          side: m.side || null, value: m.value, scale_max: m.scale_max ?? null, unit: m.unit ?? null, notes: null, recorded_by: me.id, created_at: now() });
+      }
+      return p_measures.length;
+    },
+    delete_measure: ({ p_id }) => {
+      clinicianOnly();
+      const m = db.outcome_measures.find((x) => x.id === p_id);
+      if (!m) throw new DbError('Score not found');
+      if (m.recorded_by !== me.id || Date.parse(m.created_at) < Date.now() - 86400000) throw new DbError('Only the person who recorded a score can remove it, within a day. Record a new score instead.');
+      db.outcome_measures = db.outcome_measures.filter((x) => x !== m);
+      return null;
     },
     save_clinical_summary: ({ p_patient_id, p_allergies, p_chronic_conditions, p_current_medication }) => {
       clinicianOnly();
