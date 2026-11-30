@@ -13,7 +13,7 @@ Handoff document for **KN Physio Administrative**, the in-house patient records,
 - **Focus:** back and neck pain (musculoskeletal), sports injuries, neurological rehab, orthopaedic and joint conditions, post-surgical rehab.
 - **Patients:** cash and medical aid.
 - **Public website:** https://knphysio.online, from repo `edwardmawela222/knphysio` (static, GitHub Pages). Its **online booking** reads and writes **Kabelo's Google Calendar** through a Google Apps Script web app (`google-apps-script/` in that repo): Mon–Sat 09:00–18:00, one-hour slots, first come first served, max 2 upcoming bookings per phone number.
-- **Users:** Kabelo (clinician, admin) and the developer (reception, admin; can't read clinical notes). The reception role exists if he ever hires one.
+- **Users:** Kabelo (clinician, admin; login `knphysio@bluemondaystudios.co.za`) and the developer (reception, admin, `admin@bluemondaystudios.co.za`; can't read clinical notes). The reception role exists if he ever hires one.
 - **Built from:** `bluemondaystudios/vitastar-admin` (Vitastar Records 1.0.1, live for the GP practice in the same building), adapted for physiotherapy. Separate repo, separate database: the two practices are separate responsible parties under POPIA.
 - **Developer:** Blue Monday Studios. Explain choices in plain language; the developer shares updates with a non-technical client.
 

@@ -4,7 +4,7 @@
 
 insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no)
 select id, 'Kabelo Nyalungu', 'clinician', true, null
-from auth.users where lower(email) = lower('kabelonyalungu7@gmail.com');
+from auth.users where lower(email) = lower('knphysio@bluemondaystudios.co.za');
 
 insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no)
 select id, 'Blue Monday Studios', 'reception', true, null
