@@ -9,6 +9,7 @@ import { parseSaId } from '../../lib/saId';
 import type { Patient } from '../../lib/types';
 import { Field } from '../../ui/Field';
 import { ActionBar } from '../../ui/ActionBar';
+import { ReferrerPicker } from '../referrals/ReferrersPage';
 
 const optional = (max = 200) => z.string().trim().max(max).transform((v) => (v === '' ? null : v));
 
@@ -39,6 +40,7 @@ const schema = z
     next_of_kin_phone: optional(30),
     next_of_kin_relationship: optional(50),
     admin_notes: optional(1000),
+    referrer_id: z.string().transform((v) => (v === '' ? null : v)),
   })
   .refine((v) => v.phone || v.alt_phone || v.email, { path: ['phone'], message: 'Add at least a phone number or an email, so the practice can reach them' });
 
@@ -50,7 +52,7 @@ const blank = (v: string | null | undefined) => v ?? '';
 export function PatientForm({ patient, prefill, onSaved }: { patient?: Patient; prefill?: Partial<Pick<Patient, 'first_name' | 'last_name' | 'phone'>>; onSaved: (p: Patient) => void }) {
   const online = useOnline();
   const save = useSavePatient();
-  const { register, handleSubmit, formState, getValues, setValue } = useForm<FormIn, unknown, FormOut>({
+  const { register, handleSubmit, formState, getValues, setValue, watch } = useForm<FormIn, unknown, FormOut>({
     resolver: zodResolver(schema),
     defaultValues: {
       first_name: blank(patient?.first_name ?? prefill?.first_name),
@@ -69,6 +71,7 @@ export function PatientForm({ patient, prefill, onSaved }: { patient?: Patient; 
       next_of_kin_phone: blank(patient?.next_of_kin_phone),
       next_of_kin_relationship: blank(patient?.next_of_kin_relationship),
       admin_notes: blank(patient?.admin_notes),
+      referrer_id: blank(patient?.referrer_id),
     },
   });
   const e = formState.errors;
@@ -165,6 +168,13 @@ export function PatientForm({ patient, prefill, onSaved }: { patient?: Patient; 
             <input id="p-nok-rel" className="input" autoComplete="off" {...register('next_of_kin_relationship')} />
           </Field>
         </div>
+      </fieldset>
+
+      <fieldset className="fieldset card">
+        <legend>Referral</legend>
+        <Field id="p-referrer" label="Referred by" optional hint="The doctor or practitioner who sent them">
+          <ReferrerPicker id="p-referrer" value={watch('referrer_id')} onChange={(v) => setValue('referrer_id', v, { shouldDirty: true })} />
+        </Field>
       </fieldset>
 
       <fieldset className="fieldset card">

@@ -7,7 +7,7 @@ import type { ZipEntry } from './zip';
 
 export const BACKUP_TABLES = [
   'practice_settings', 'staff', 'schemes', 'patients', 'medical_aid_memberships', 'encounters', 'appointments',
-  'invoices', 'invoice_lines', 'claims', 'payments', 'expenses', 'billing_items', 'exercises', 'audit_log', 'access_log',
+  'invoices', 'invoice_lines', 'claims', 'payments', 'expenses', 'billing_items', 'exercises', 'referrers', 'audit_log', 'access_log',
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 
@@ -21,6 +21,7 @@ export interface RestrictedData {
   outcome_measures?: Record<string, unknown>[] | null;
   home_programmes?: Record<string, unknown>[] | null;
   home_programme_items?: Record<string, unknown>[] | null;
+  report_letters?: Record<string, unknown>[] | null;
 }
 
 export interface BackupData {
@@ -48,6 +49,7 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
     counts.outcome_measures = data.restricted.outcome_measures?.length ?? 0;
     counts.home_programmes = data.restricted.home_programmes?.length ?? 0;
     counts.home_programme_items = data.restricted.home_programme_items?.length ?? 0;
+    counts.report_letters = data.restricted.report_letters?.length ?? 0;
   }
   const json = {
     format: 'knphysio-records-backup', version: 1, generated_at: meta.generatedAt.toISOString(), app_version: meta.appVersion,
@@ -59,6 +61,7 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
         patient_clinical: data.restricted.patient_clinical, clinical_notes: data.restricted.clinical_notes,
         treatment_plans: data.restricted.treatment_plans ?? [], outcome_measures: data.restricted.outcome_measures ?? [],
         home_programmes: data.restricted.home_programmes ?? [], home_programme_items: data.restricted.home_programme_items ?? [],
+        report_letters: data.restricted.report_letters ?? [],
       } : {}),
     },
   };
@@ -87,9 +90,9 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
       '                  and lines, claims, payments, expenses (deleted ones included), the price list, the change',
       '                  log and the access log. Amounts are in cents (61550 = R 615,50).',
       data.restricted.includes_clinical
-        ? '                  Includes the clinical summaries, every signed clinical note, treatment plans, outcome scores\n' +
-          '                  and home exercise programmes.'
-        : '                  Clinical notes, plans, scores and programmes are NOT included: only a clinician who is an admin can back them up.',
+        ? '                  Includes the clinical summaries, every signed clinical note, treatment plans, outcome scores,\n' +
+          '                  home exercise programmes and report letters.'
+        : '                  Clinical notes, plans, scores, programmes and letters are NOT included: only a clinician who is an admin can back them up.',
       '  invoices/       A PDF of every issued and void invoice, as issued.',
       '  receipts/       Every expense receipt photo, in year/month folders.',
       deps.patientFile ? '  patient-files/  Every patient document, in a folder per patient (see documents in data.json).' : '  (Patient documents were not included in this backup.)',

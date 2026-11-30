@@ -59,7 +59,7 @@ describe('backup', () => {
     expect(json.includes_clinical).toBe(false);
     expect(json.tables.clinical_notes).toBeUndefined();
     const readme = new TextDecoder().decode(await (entries.at(-1)!.data as () => Promise<Uint8Array>)());
-    expect(readme).toContain('Clinical notes, plans, scores and programmes are NOT included');
+    expect(readme).toContain('Clinical notes, plans, scores, programmes and letters are NOT included');
   });
   it('includes notes and patient files for the doctor', () => {
     const data: BackupData = {

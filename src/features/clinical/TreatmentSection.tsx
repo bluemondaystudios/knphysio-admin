@@ -1,3 +1,4 @@
+import { Link } from 'react-router';
 import { useMemo, useState } from 'react';
 import { useAddMeasures, useDeleteMeasure, useSavePlan, useSetPlanStatus } from '../../lib/api';
 import { friendlyError } from '../../lib/supabase';
@@ -16,12 +17,14 @@ import { Icon } from '../../ui/Icon';
 import { EmptyState } from '../../ui/EmptyState';
 import { Icd10Picker } from '../../ui/Icd10Picker';
 import { ProgressChart } from './ProgressChart';
+import { ReferrerPicker, referrerLabel } from '../referrals/ReferrersPage';
+import { useReferrers } from '../../lib/api';
 
 // ---------------------------------------------------------------------------
 // Plan form: new or edit
 // ---------------------------------------------------------------------------
 
-function PlanForm({ patientId, plan, onDone }: { patientId: string; plan?: TreatmentPlan; onDone: () => void }) {
+function PlanForm({ patientId, plan, defaultReferrer, onDone }: { patientId: string; plan?: TreatmentPlan; defaultReferrer: string | null; onDone: () => void }) {
   const online = useOnline();
   const save = useSavePlan();
   const [condition, setCondition] = useState(plan?.condition ?? '');
@@ -29,6 +32,7 @@ function PlanForm({ patientId, plan, onDone }: { patientId: string; plan?: Treat
   const [goals, setGoals] = useState(plan?.goals ?? '');
   const [planned, setPlanned] = useState(plan?.planned_sessions ? String(plan.planned_sessions) : '');
   const [started, setStarted] = useState(plan?.started_on ?? todayISO());
+  const [referrer, setReferrer] = useState(plan ? plan.referrer_id ?? '' : defaultReferrer ?? '');
   const [error, setError] = useState<string | null>(null);
 
   return (
@@ -38,7 +42,7 @@ function PlanForm({ patientId, plan, onDone }: { patientId: string; plan?: Treat
       if (!condition.trim()) return setError('Say what condition is being treated.');
       if (n !== null && (!Number.isInteger(n) || n < 1 || n > 200)) return setError('Planned sessions should be a whole number from 1 to 200, or left empty.');
       setError(null);
-      if (await attempt(() => save.mutateAsync({ id: plan?.id ?? null, patientId, condition, icd10: codes, goals, plannedSessions: n, startedOn: started }))) onDone();
+      if (await attempt(() => save.mutateAsync({ id: plan?.id ?? null, patientId, condition, icd10: codes, goals, plannedSessions: n, startedOn: started, referrerId: referrer || null }))) onDone();
     }}>
       <Field id="tp-condition" label="Condition" hint="E.g. “Right ACL reconstruction, week 2” or “Mechanical low back pain”">
         <input id="tp-condition" className="input" autoComplete="off" value={condition} onChange={(e) => setCondition(e.target.value)} />
@@ -57,6 +61,9 @@ function PlanForm({ patientId, plan, onDone }: { patientId: string; plan?: Treat
           <input id="tp-start" className="input" type="date" value={started} max={todayISO()} onChange={(e) => setStarted(e.target.value)} />
         </Field>
       </div>
+      <Field id="tp-referrer" label="Referred by" optional>
+        <ReferrerPicker id="tp-referrer" value={referrer} onChange={setReferrer} />
+      </Field>
       <p className="muted small">Sessions done are counted from this patient's visits since the start date.</p>
       {error ? <p className="alert alert-error" role="alert">{error}</p> : null}
       {save.isError ? <p className="alert alert-error" role="alert">Couldn't save the plan. {friendlyError(save.error)}</p> : null}
@@ -200,6 +207,8 @@ function PlanCard({ plan, onEdit, onEnd }: { plan: TreatmentPlan; onEdit: () => 
   const reopen = useSetPlanStatus();
   const frac = sessionsFraction(plan);
   const active = plan.status === 'active';
+  const referrers = useReferrers();
+  const ref = plan.referrer_id ? referrers.data?.find((x) => x.id === plan.referrer_id) : undefined;
   return (
     <article className={`plan card${active ? '' : ' plan-ended'}`}>
       <div className="plan-head">
@@ -217,6 +226,7 @@ function PlanCard({ plan, onEdit, onEnd }: { plan: TreatmentPlan; onEdit: () => 
           </span>
         ) : null}
       </div>
+      {ref ? <p className="small"><span className="muted">Referred by</span> {referrerLabel(ref)}</p> : null}
       {plan.goals ? <div><p className="small muted plan-label">Goals</p><p className="pre">{plan.goals}</p></div> : null}
       {plan.outcome_summary ? <div><p className="small muted plan-label">Outcome</p><p className="pre">{plan.outcome_summary}</p></div> : null}
       <div className="note-actions">
@@ -224,10 +234,14 @@ function PlanCard({ plan, onEdit, onEnd }: { plan: TreatmentPlan; onEdit: () => 
           <>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>Edit</button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onEnd}>Complete or discharge</button>
+            <Link className="btn btn-secondary btn-sm" to={`/patients/${plan.patient_id}/letters/new?plan=${plan.id}`}>Write report</Link>
           </>
         ) : (
-          <button type="button" className="btn btn-secondary btn-sm" disabled={!online || reopen.isPending}
-            onClick={() => void attempt(() => reopen.mutateAsync({ id: plan.id, patientId: plan.patient_id, status: 'active' }))}>Reopen</button>
+          <>
+            <Link className="btn btn-secondary btn-sm" to={`/patients/${plan.patient_id}/letters/new?plan=${plan.id}`}>Write discharge report</Link>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={!online || reopen.isPending}
+              onClick={() => void attempt(() => reopen.mutateAsync({ id: plan.id, patientId: plan.patient_id, status: 'active' }))}>Reopen</button>
+          </>
         )}
       </div>
       {reopen.isError ? <p className="alert alert-error" role="alert">{friendlyError(reopen.error)}</p> : null}
@@ -266,7 +280,7 @@ function ScoresTable({ measures, patientId }: { measures: OutcomeMeasure[]; pati
   );
 }
 
-export function TreatmentSection({ patientId, plans, measures }: { patientId: string; plans: TreatmentPlan[]; measures: OutcomeMeasure[] }) {
+export function TreatmentSection({ patientId, patientReferrer, plans, measures }: { patientId: string; patientReferrer: string | null; plans: TreatmentPlan[]; measures: OutcomeMeasure[] }) {
   const [sheet, setSheet] = useState<null | { kind: 'new' } | { kind: 'edit'; plan: TreatmentPlan } | { kind: 'end'; plan: TreatmentPlan } | { kind: 'scores' }>(null);
   const [showEnded, setShowEnded] = useState(false);
   const active = plans.filter((p) => p.status === 'active');
@@ -321,8 +335,8 @@ export function TreatmentSection({ patientId, plans, measures }: { patientId: st
       </section>
 
       <Sheet open={sheet?.kind === 'new' || sheet?.kind === 'edit'} onClose={close} title={sheet?.kind === 'edit' ? 'Edit treatment plan' : 'New treatment plan'}>
-        {sheet?.kind === 'new' ? <PlanForm patientId={patientId} onDone={close} /> : null}
-        {sheet?.kind === 'edit' ? <PlanForm patientId={patientId} plan={sheet.plan} onDone={close} /> : null}
+        {sheet?.kind === 'new' ? <PlanForm patientId={patientId} defaultReferrer={patientReferrer} onDone={close} /> : null}
+        {sheet?.kind === 'edit' ? <PlanForm patientId={patientId} plan={sheet.plan} defaultReferrer={patientReferrer} onDone={close} /> : null}
       </Sheet>
       <Sheet open={sheet?.kind === 'end'} onClose={close} title="End treatment plan">
         {sheet?.kind === 'end' ? <EndPlanForm plan={sheet.plan} onDone={close} /> : null}
