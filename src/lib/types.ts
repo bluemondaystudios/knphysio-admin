@@ -148,6 +148,7 @@ export interface ClinicalRecord {
   notes: ClinicalNote[];
   plans: TreatmentPlan[];
   measures: OutcomeMeasure[];
+  programmes: HomeProgramme[];
 }
 
 export interface AccessLogEntry {
@@ -348,4 +349,46 @@ export interface MeasureInput {
   value: number;
   scale_max: number | null;
   unit: string | null;
+}
+
+export type BodyArea = 'neck' | 'shoulder' | 'elbow_wrist_hand' | 'back' | 'hip' | 'knee' | 'ankle_foot' | 'core' | 'balance' | 'general';
+
+export interface Exercise {
+  id: string;
+  name: string;
+  body_area: BodyArea;
+  instructions: string;
+  default_sets: number | null;
+  default_reps: number | null;
+  default_hold_seconds: number | null;
+  default_frequency: string | null;
+  image_path: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProgrammeItem {
+  exercise_id: string | null;
+  name: string;
+  instructions: string;
+  image_path: string | null;
+  sets: number | null;
+  reps: number | null;
+  hold_seconds: number | null;
+  frequency: string | null;
+  notes: string | null;
+}
+
+export interface HomeProgramme {
+  id: string;
+  patient_id: string;
+  plan_id: string | null;
+  title: string;
+  notes: string | null;
+  status: 'active' | 'stopped';
+  last_shared_at: string | null;
+  created_at: string;
+  updated_at: string;
+  items: (ProgrammeItem & { id: string; position: number })[];
 }

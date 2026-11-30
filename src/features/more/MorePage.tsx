@@ -6,8 +6,9 @@ import { signOut } from '../auth/signOut';
 import { roleLabel } from '../../lib/roles';
 import { Icon, type IconName } from '../../ui/Icon';
 
-const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean; phoneOnly?: boolean }[] = [
+const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean; phoneOnly?: boolean; clinicianOnly?: boolean }[] = [
   { label: 'Billing', icon: 'invoice', hint: 'Invoices, payments and medical aid claims', to: '/billing', phoneOnly: true },
+  { label: 'Exercise library', icon: 'person', hint: 'Exercises for home programmes (clinicians)', to: '/exercises', clinicianOnly: true },
   { label: 'Settings', icon: 'settings', hint: 'Practice, bank, VAT and ICD-10 list', to: '/settings' },
   { label: 'Price list', icon: 'invoice', hint: 'Usual fees with tariff codes', to: '/settings/prices' },
   { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role', to: '/staff' },
@@ -34,7 +35,7 @@ export function MorePage() {
       </div>
 
       <ul className="list card">
-        {ITEMS.filter((item) => !item.adminOnly || staff?.is_admin).map((item) => (
+        {ITEMS.filter((item) => (!item.adminOnly || staff?.is_admin) && (!item.clinicianOnly || staff?.role === 'clinician')).map((item) => (
           <li key={item.label} className={item.phoneOnly ? 'phone-only' : undefined}>
             {item.to ? (
               <Link to={item.to} className="list-row">

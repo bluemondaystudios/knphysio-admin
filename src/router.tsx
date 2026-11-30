@@ -1,3 +1,5 @@
+import { ExerciseLibraryPage } from './features/exercises/ExerciseLibraryPage';
+import { ProgrammeEditorPage } from './features/exercises/ProgrammeEditorPage';
 import { createHashRouter, Navigate } from 'react-router';
 import { AppShell } from './ui/AppShell';
 import { RequireAuth } from './features/auth/RequireAuth';
@@ -42,6 +44,9 @@ export const router = createHashRouter([
       { path: 'patients/:id/clinical', element: <ClinicalRecordPage /> },
       { path: 'patients/:id/notes/new', element: <NoteEditorPage /> },
       { path: 'patients/:id/notes/:noteId', element: <NoteEditorPage /> },
+      { path: 'patients/:id/programmes/new', element: <ProgrammeEditorPage /> },
+      { path: 'patients/:id/programmes/:programmeId', element: <ProgrammeEditorPage /> },
+      { path: 'exercises', element: <ExerciseLibraryPage /> },
       { path: 'access-log', element: <AccessLogPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'staff', element: <StaffPage /> },

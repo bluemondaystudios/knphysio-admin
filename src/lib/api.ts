@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { MeasureInput, PlanStatus, TreatmentPlan } from './types';
+import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
@@ -484,6 +484,127 @@ export function useDeleteMeasure() {
     },
     onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Exercise library (clinicians) and home exercise programmes (clinical: logged functions)
+// Pictures live in the private 'exercise-images' bucket as {exercise_id}.jpg
+// ---------------------------------------------------------------------------
+
+export function useExercises(enabled = true) {
+  return useQuery({
+    queryKey: ['exercises'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('exercises').select('*').order('name');
+      if (error) throw error;
+      return data as Exercise[];
+    },
+  });
+}
+
+export type ExerciseInput = Pick<Exercise, 'name' | 'body_area' | 'instructions' | 'default_sets' | 'default_reps' | 'default_hold_seconds' | 'default_frequency' | 'active'>;
+
+/** Uploads the picture (if any) first, then saves the exercise. New exercises get their id on the device. */
+export function useSaveExercise() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, values, photo }: { id?: string; values: ExerciseInput; photo: Blob | null }) => {
+      const sb = requireSupabase();
+      const exerciseId = id ?? crypto.randomUUID();
+      const row: Partial<Exercise> = { ...values };
+      if (photo) {
+        const path = `${exerciseId}.jpg`;
+        const up = await sb.storage.from('exercise-images').upload(path, photo, { contentType: 'image/jpeg', upsert: true });
+        if (up.error) throw up.error;
+        row.image_path = path;
+      }
+      const { error } = id ? await sb.from('exercises').update(row).eq('id', id) : await sb.from('exercises').insert({ id: exerciseId, ...row });
+      if (error) throw error;
+      return exerciseId;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['exercises'] });
+      void qc.invalidateQueries({ queryKey: ['exercise-image'] });
+    },
+  });
+}
+
+export function useAddExercises() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (rows: Omit<ExerciseInput, 'active'>[]) => {
+      if (rows.length === 0) return 0;
+      const { error } = await requireSupabase().from('exercises').insert(rows);
+      if (error) throw error;
+      return rows.length;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['exercises'] }),
+  });
+}
+
+export function useExerciseImageUrl(path: string | null | undefined) {
+  return useQuery({
+    queryKey: ['exercise-image', path],
+    enabled: !!path,
+    staleTime: 50 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().storage.from('exercise-images').createSignedUrl(path!, 3600);
+      if (error) {
+        if (/not found/i.test(error.message)) return null;
+        throw error;
+      }
+      return data.signedUrl;
+    },
+  });
+}
+
+/** Pictures for the PDF, as data URLs. A picture that can't be downloaded is left out, not fatal. */
+export async function exerciseImagesForPdf(paths: string[]): Promise<Record<string, string>> {
+  const sb = requireSupabase();
+  const out: Record<string, string> = {};
+  await Promise.all([...new Set(paths)].map(async (p) => {
+    const { data, error } = await sb.storage.from('exercise-images').download(p);
+    if (error || !data) return;
+    out[p] = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(data);
+    });
+  }));
+  return out;
+}
+
+export function useSaveProgramme() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string | null; patientId: string; planId: string | null; title: string; notes: string; items: ProgrammeItem[] }) => {
+      const { data, error } = await requireSupabase().rpc('save_programme', {
+        p_id: v.id, p_patient_id: v.patientId, p_plan_id: v.planId, p_title: v.title, p_notes: v.notes, p_items: v.items,
+      });
+      if (error) throw error;
+      return data as HomeProgramme;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export function useSetProgrammeStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string; patientId: string; status: HomeProgramme['status'] }) => {
+      const { error } = await requireSupabase().rpc('set_programme_status', { p_id: v.id, p_status: v.status });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+/** Logs that the programme left the app (shared or downloaded). */
+export async function recordProgrammeShared(id: string): Promise<void> {
+  const { error } = await requireSupabase().rpc('record_programme_shared', { p_id: id });
+  if (error) throw error;
 }
 
 // ---------------------------------------------------------------------------
