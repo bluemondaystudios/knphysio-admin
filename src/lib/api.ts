@@ -3,6 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
+import type { MeasureInput, PlanStatus, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
@@ -411,6 +412,74 @@ export function useDeleteDraftNote() {
   return useMutation({
     mutationFn: async (v: { noteId: string; patientId: string }) => {
       const { error } = await requireSupabase().rpc('delete_draft_note', { p_note_id: v.noteId });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Treatment plans and outcome scores (clinical: through logged database functions)
+// ---------------------------------------------------------------------------
+
+export interface PlanInput {
+  id: string | null;
+  patientId: string;
+  condition: string;
+  icd10: string[];
+  goals: string;
+  plannedSessions: number | null;
+  startedOn: string;
+}
+
+export function useSavePlan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: PlanInput) => {
+      const { data, error } = await requireSupabase().rpc('save_plan', {
+        p_id: v.id, p_patient_id: v.patientId, p_condition: v.condition, p_icd10_codes: v.icd10, p_goals: v.goals,
+        p_planned_sessions: v.plannedSessions, p_started_on: v.startedOn,
+      });
+      if (error) throw error;
+      return data as TreatmentPlan;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export function useSetPlanStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string; patientId: string; status: PlanStatus; summary?: string; endedOn?: string }) => {
+      const { data, error } = await requireSupabase().rpc('set_plan_status', {
+        p_id: v.id, p_status: v.status, p_outcome_summary: v.summary ?? null, p_ended_on: v.endedOn ?? null,
+      });
+      if (error) throw error;
+      return data as TreatmentPlan;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export function useAddMeasures() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { patientId: string; planId: string | null; measuredOn: string; measures: MeasureInput[] }) => {
+      const { data, error } = await requireSupabase().rpc('add_measures', {
+        p_patient_id: v.patientId, p_plan_id: v.planId, p_measured_on: v.measuredOn, p_measures: v.measures,
+      });
+      if (error) throw error;
+      return data as number;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export function useDeleteMeasure() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string; patientId: string }) => {
+      const { error } = await requireSupabase().rpc('delete_measure', { p_id: v.id });
       if (error) throw error;
     },
     onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),

@@ -369,6 +369,62 @@ reset role;
 update public.practice_settings set require_mfa = true;
 set role authenticated;
 
+-- ===== Physio phase 1: treatment plans and progress =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select save_plan(null, 'a0000000-0000-0000-0000-000000000001', 'Low back pain', '{M54.5}', null, 6, current_date) $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select * from treatment_plans $q$, 'permission denied');
+select pg_temp.expect_error($q$ select * from outcome_measures $q$, 'permission denied');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+create temp table t_plan (id uuid);
+grant all on t_plan to authenticated;
+insert into t_plan select id from save_plan(null, 'a0000000-0000-0000-0000-000000000001', 'Mechanical low back pain', '{M54.5}',
+  'Walk 30 min pain-free; back to gym', 6, current_date - 7);
+select pg_temp.expect_error($q$ select save_plan(null, 'a0000000-0000-0000-0000-000000000001', '  ', '{}', null, null, null) $q$, 'condition');
+select pg_temp.expect_error($q$ select save_plan(null, 'a0000000-0000-0000-0000-000000000001', 'x', '{}', null, 0, null) $q$, 'planned_sessions');
+select pg_temp.ok((select (p -> 'plans' -> 0 ->> 'sessions_done')::int = 1 and p -> 'plans' -> 0 ->> 'status' = 'active'
+                   from (select patient_clinical_record('a0000000-0000-0000-0000-000000000001') p) x),
+                  'a plan counts the visits since it started (1 so far)');
+
+select pg_temp.ok(add_measures('a0000000-0000-0000-0000-000000000001', (select id from t_plan), current_date - 7,
+  '[{"kind":"pain","label":"Pain","value":7,"scale_max":10,"unit":"/10"},
+    {"kind":"rom","label":"Lumbar flexion","value":40,"unit":"°"},
+    {"kind":"function","label":"ODI","value":42,"scale_max":100,"unit":"%"}]') = 3, 'three scores recorded in one go');
+select add_measures('a0000000-0000-0000-0000-000000000001', (select id from t_plan), current_date, '[{"kind":"pain","label":"Pain","value":3,"scale_max":10,"unit":"/10"}]');
+select pg_temp.expect_error($q$ select add_measures('a0000000-0000-0000-0000-000000000001', null, current_date, '[{"kind":"pain","label":"Pain","value":11,"scale_max":10,"unit":"/10"}]') $q$, 'pain_is_0_to_10');
+select pg_temp.expect_error($q$ select add_measures('a0000000-0000-0000-0000-000000000001', null, current_date, '[{"kind":"rom","label":"Knee flexion","value":400,"unit":"°"}]') $q$, 'rom_in_degrees');
+select pg_temp.expect_error($q$ select add_measures('a0000000-0000-0000-0000-000000000001', null, current_date, '[{"kind":"function","label":"LEFS","value":90,"scale_max":80}]') $q$, 'score_within_scale');
+select pg_temp.expect_error($q$ select add_measures('a0000000-0000-0000-0000-000000000001', null, current_date + 1, '[{"kind":"pain","label":"Pain","value":1,"scale_max":10,"unit":"/10"}]') $q$, 'future');
+select pg_temp.expect_error($q$ select add_measures('a0000000-0000-0000-0000-000000000001', null, current_date, '[]') $q$, 'at least one');
+select pg_temp.expect_error(format($q$ select add_measures('a0000000-0000-0000-0000-000000000002', %L, current_date, '[{"kind":"pain","label":"Pain","value":1,"scale_max":10,"unit":"/10"}]') $q$, (select id from t_plan)), 'different patient');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'measures')) = 4, 'scores come back with the record');
+
+-- Only the recorder removes a score; the nurse can read but not remove it
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000e');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'plans')) = 1, 'another clinician sees the plan');
+select pg_temp.expect_error($q$ select delete_measure((select id from (select (jsonb_array_elements(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'measures') ->> 'id')::uuid id) x limit 1)) $q$, 'Only the person who recorded');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select delete_measure((select id from (select (jsonb_array_elements(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'measures') ->> 'id')::uuid id) x limit 1));
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'measures')) = 3, 'the recorder removed a mistyped score');
+
+-- Ending a plan freezes it until it's reopened
+select pg_temp.expect_error(format($q$ select set_plan_status(%L, 'discharged', null, current_date - 30) $q$, (select id from t_plan)), 'before it started');
+select pg_temp.ok((select status = 'discharged' and ended_on = current_date and outcome_summary = 'Goals met'
+                   from set_plan_status((select id from t_plan), 'discharged', 'Goals met')), 'discharging records the date and how it went');
+select pg_temp.expect_error(format($q$ select save_plan(%L, 'a0000000-0000-0000-0000-000000000001', 'changed', '{}', null, null, null) $q$, (select id from t_plan)), 'Reopen it');
+select pg_temp.ok((select status = 'active' and ended_on is null from set_plan_status((select id from t_plan), 'active')), 'a plan can be reopened');
+select save_plan((select id from t_plan), 'a0000000-0000-0000-0000-000000000001', 'Mechanical low back pain, improving', '{M54.5}', null, 8, null);
+select pg_temp.ok(exists (select 1 from audit_log where clinical and table_name = 'treatment_plans')
+                  and exists (select 1 from audit_log where clinical and table_name = 'outcome_measures' and action = 'DELETE'),
+                  'plan and score changes are in the change log, flagged clinical');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok(not exists (select 1 from audit_log where table_name in ('treatment_plans', 'outcome_measures')), 'a non-clinical admin cannot see plan or score changes');
+select pg_temp.ok((select r -> 'treatment_plans' = 'null'::jsonb and r -> 'outcome_measures' = 'null'::jsonb from (select backup_restricted_data() r) x),
+                  'a non-clinical admin''s backup has no plans or scores');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select jsonb_array_length(r -> 'treatment_plans') = 1 and jsonb_array_length(r -> 'outcome_measures') = 3 from (select backup_restricted_data() r) x),
+                  'the physio''s backup includes plans and scores');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

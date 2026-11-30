@@ -146,6 +146,8 @@ export interface ClinicalSummary {
 export interface ClinicalRecord {
   summary: ClinicalSummary | null;
   notes: ClinicalNote[];
+  plans: TreatmentPlan[];
+  measures: OutcomeMeasure[];
 }
 
 export interface AccessLogEntry {
@@ -300,4 +302,50 @@ export interface Appointment {
   notes: string | null;
   created_at: string;
   patients?: Pick<Patient, 'first_name' | 'last_name' | 'preferred_name' | 'file_no' | 'phone'> | null;
+}
+
+export type PlanStatus = 'active' | 'completed' | 'discharged';
+
+export interface TreatmentPlan {
+  id: string;
+  patient_id: string;
+  condition: string;
+  icd10_codes: string[];
+  goals: string | null;
+  planned_sessions: number | null;
+  started_on: string;
+  status: PlanStatus;
+  ended_on: string | null;
+  outcome_summary: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Visits since the plan started (until it ended), counted by the database */
+  sessions_done: number;
+}
+
+export type MeasureKind = 'pain' | 'rom' | 'function';
+
+export interface OutcomeMeasure {
+  id: string;
+  patient_id: string;
+  plan_id: string | null;
+  measured_on: string;
+  kind: MeasureKind;
+  label: string;
+  side: 'left' | 'right' | null;
+  value: number;
+  scale_max: number | null;
+  unit: string | null;
+  notes: string | null;
+  recorded_by: string;
+  created_at: string;
+}
+
+export interface MeasureInput {
+  kind: MeasureKind;
+  label: string;
+  side: 'left' | 'right' | null;
+  value: number;
+  scale_max: number | null;
+  unit: string | null;
 }

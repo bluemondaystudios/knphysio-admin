@@ -16,6 +16,9 @@ export interface RestrictedData {
   documents: { id: string; storage_path: string; kind: string; title: string }[];
   patient_clinical: Record<string, unknown>[] | null;
   clinical_notes: Record<string, unknown>[] | null;
+  /** Older databases (before migration 0008) don't send these */
+  treatment_plans?: Record<string, unknown>[] | null;
+  outcome_measures?: Record<string, unknown>[] | null;
 }
 
 export interface BackupData {
@@ -39,6 +42,8 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
   if (data.restricted.includes_clinical) {
     counts.patient_clinical = data.restricted.patient_clinical?.length ?? 0;
     counts.clinical_notes = data.restricted.clinical_notes?.length ?? 0;
+    counts.treatment_plans = data.restricted.treatment_plans?.length ?? 0;
+    counts.outcome_measures = data.restricted.outcome_measures?.length ?? 0;
   }
   const json = {
     format: 'knphysio-records-backup', version: 1, generated_at: meta.generatedAt.toISOString(), app_version: meta.appVersion,
@@ -46,7 +51,10 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
     tables: {
       ...data.tables,
       documents: data.restricted.documents,
-      ...(data.restricted.includes_clinical ? { patient_clinical: data.restricted.patient_clinical, clinical_notes: data.restricted.clinical_notes } : {}),
+      ...(data.restricted.includes_clinical ? {
+        patient_clinical: data.restricted.patient_clinical, clinical_notes: data.restricted.clinical_notes,
+        treatment_plans: data.restricted.treatment_plans ?? [], outcome_measures: data.restricted.outcome_measures ?? [],
+      } : {}),
     },
   };
   const entries: ZipEntry[] = [{ path: `${root}/data.json`, data: JSON.stringify(json, null, 2) }];
@@ -74,8 +82,8 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
       '                  and lines, claims, payments, expenses (deleted ones included), the price list, the change',
       '                  log and the access log. Amounts are in cents (61550 = R 615,50).',
       data.restricted.includes_clinical
-        ? '                  Includes the clinical summaries and every signed clinical note.'
-        : '                  Clinical notes are NOT included: only a doctor or nurse who is an admin can back them up.',
+        ? '                  Includes the clinical summaries, every signed clinical note, treatment plans and outcome scores.'
+        : '                  Clinical notes, plans and scores are NOT included: only a clinician who is an admin can back them up.',
       '  invoices/       A PDF of every issued and void invoice, as issued.',
       '  receipts/       Every expense receipt photo, in year/month folders.',
       deps.patientFile ? '  patient-files/  Every patient document, in a folder per patient (see documents in data.json).' : '  (Patient documents were not included in this backup.)',

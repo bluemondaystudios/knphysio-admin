@@ -59,16 +59,17 @@ describe('backup', () => {
     expect(json.includes_clinical).toBe(false);
     expect(json.tables.clinical_notes).toBeUndefined();
     const readme = new TextDecoder().decode(await (entries.at(-1)!.data as () => Promise<Uint8Array>)());
-    expect(readme).toContain('Clinical notes are NOT included');
+    expect(readme).toContain('Clinical notes, plans and scores are NOT included');
   });
   it('includes notes and patient files for the doctor', () => {
     const data: BackupData = {
       tables: empty, invoices: [],
-      restricted: { includes_clinical: true, documents: [{ id: 'd', storage_path: 'p/d.pdf', kind: 'lab_result', title: 'FBC' }], patient_clinical: [{}], clinical_notes: [{}, {}] },
+      restricted: { includes_clinical: true, documents: [{ id: 'd', storage_path: 'p/d.pdf', kind: 'lab_result', title: 'FBC' }], patient_clinical: [{}], clinical_notes: [{}, {}], treatment_plans: [{}], outcome_measures: [{}, {}, {}] },
     };
     const entries = backupEntries('B', data, { invoicePdf: () => new Uint8Array(), receipt: async () => null, patientFile: async () => new Uint8Array([1]) }, { generatedAt: new Date(), appVersion: 't' });
     const json = JSON.parse(entries[0]!.data as string);
-    expect(json.row_counts).toMatchObject({ documents: 1, clinical_notes: 2, patient_clinical: 1 });
+    expect(json.row_counts).toMatchObject({ documents: 1, clinical_notes: 2, patient_clinical: 1, treatment_plans: 1, outcome_measures: 3 });
+    expect(json.tables.outcome_measures).toHaveLength(3);
     expect(entries.map((e) => e.path)).toContain('B/patient-files/p/d.pdf');
   });
 });

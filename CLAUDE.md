@@ -106,6 +106,7 @@ e2e/phase2.cjs      visits, clinical summary, notes, addenda, ICD-10, access log
 e2e/phase3.cjs      ICD-10 import, price list, cash and medical aid invoices, claims, payments, PDF, void, VAT
 e2e/phase4.cjs      expenses, reports, export pack and backup (opens the ZIPs and checks their contents)
 e2e/phase5.cjs      diary: booking, clash warning, check-in, registering a caller, cancel/delete, week view, hours
+e2e/phase6.cjs      treatment plans and outcome scores with charts (physio phase 1)
 (The walkthroughs' test patients and wording come from Vitastar; they check the shared features.)
 ```
 
@@ -115,7 +116,7 @@ Step by step, with direct links to this project's Supabase screens (`zgaolfrbyjc
 
 
 1. **Supabase:** project `zgaolfrbyjciaoawulxm`, in Kabelo's name, free plan for now (Pro later). Auth: Email on, **sign-ups off**, TOTP enabled (whether the app asks for it is the in-app switch). Site URL is the app's address. Add each staff user under Auth → Users.
-2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`, `0007_mfa_switch.sql`) in the SQL editor. Then add staff:
+2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`, `0007_mfa_switch.sql`, `0008_treatment.sql`) in the SQL editor. Then add staff:
    ```sql
    insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no) values
      ('<kabelo-user-id>', 'Kabelo Nyalungu', 'clinician', true, '<HPCSA no>'),
@@ -138,7 +139,7 @@ Step by step, with direct links to this project's Supabase screens (`zgaolfrbyjc
 **Inherited from Vitastar Records 1.0.1** (all working, all tests passing here): sign-in (authenticator switch, off), roles, patients and medical aid, documents, visits, clinical summary, notes (sign, addenda), access log, billing and claims, ICD-10 import, price list, expenses, tax-year reports and export pack, backup, appointments diary. See `bluemondaystudios/vitastar-admin` CLAUDE.md for how each works; the code is the same here except for the changes listed.
 
 - **Phase 0 (done): the KN Physio version.** Rebranded (name, logo, blues, system font), practice defaults (name, address, phone, email, Pr 1204459, `KN-` file numbers, 7-day terms), **home visit** visit type, diary Mon–Sat 09:00–18:00 with one-hour slots (45/60-minute slots allowed), physio ICD-10 starter list, physio expense labels, PDF in KN Physio blue. Database checks, unit tests and all walkthroughs pass.
-- **Phase 1: treatment plans and progress.** Per patient: condition (with ICD-10), goals, planned number of sessions and sessions done (from visits), status (active, completed, discharged). Outcome measures per session: pain (0–10 NRS), range of motion (joint, movement, degrees), and optional functional scores; charted over time on the patient's clinical record. Clinical: clinicians only, through logged functions like the notes.
+- **Phase 1 (done): treatment plans and progress.** Migration `0008_treatment.sql`: `treatment_plans` (condition, ICD-10, goals, planned sessions, started, status active/completed/discharged, ended date, outcome summary; ended plans are frozen until reopened) and `outcome_measures` (pain 0–10, range of motion in degrees with side, functional scores ODI, NDI, LEFS, QuickDASH, PSFS, TUG, 6MWT; ranges checked by the database). No table grants: read through `patient_clinical_record()` (now also returns `plans`, with `sessions_done` counted from visits in the plan's dates, and `measures`), written through `save_plan()`, `set_plan_status()`, `add_measures()` (one session's scores in one call) and `delete_measure()` (only the recorder, within 24 hours, for typos; the audit log keeps it). Clinician-admin backups include both. App: Treatment plan and Progress sections on the clinical record (plan card with “Session X of Y” bar, edit, complete or discharge, reopen; “+ Add scores” sheet with a 0–10 pain row, movements prefilled from last session, functional scales); one small line chart per measure and side (single blue series, latest value labelled, change in words, crosshair and tooltip on touch or hover, plus a table view). Logic in `src/lib/progress.ts` (tested); walkthrough `e2e/phase6.cjs`.
 - **Phase 2: home exercise programmes.** An exercise library (name, instructions, optional picture), programmes per patient (exercises with sets, reps, hold, frequency, notes), a PDF in KN Physio's style, shared by WhatsApp. Clinical.
 - **Phase 3: referrals and reports.** Referrer on the patient or plan (name, practice, phone, email, e.g. a GP at Vita Star); a progress or discharge report letter generated from the plan, outcome scores and notes, as a PDF to send. Clinical; generating one is logged.
 - **Later (confirm first):** showing the Google Calendar busy times in the app's diary (read-only, from the website's script), importing existing records.
