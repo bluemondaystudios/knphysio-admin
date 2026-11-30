@@ -47,7 +47,7 @@ Custom software paid for **once**, with no software subscription: patient record
 | App type | PWA, like EDRAM and Vitastar | Works on Kabelo's phone, a tablet in the treatment room, or a laptop; no app store |
 | Layout | Phone and desktop: bottom tabs on phones, a left rail from 900px | He works between the clinic and home visits |
 | Repo | `bluemondaystudios/knphysio-admin` (public: code only) | No patient data or secrets ever go in Git |
-| Address | `admin.knphysio.online` **[CONFIRM]** | Separate origin from the public site |
+| Address | `admin.knphysio.online` (confirmed) | Separate origin from the public site |
 | Hosting | GitHub Pages via Actions | Free |
 | Backend | **A new Supabase project in Kabelo's name, free plan for now**, moving to **Pro** once he's satisfied (developer's decision). Project `zgaolfrbyjciaoawulxm` | While on free: no restorable backups, so the in-app **Backup** (download everything, as in EDRAM) is the practice's only copy; the project pauses after about a week of inactivity; storage is about 1 GB. Pro adds daily backups and no pausing (about US$25/month; check current pricing) |
 | Region | Closest Supabase region on offer. If outside South Africa, it's a cross-border transfer of health information (POPIA s72); Supabase's DPA covers it. Tell the practice **[CONFIRM]** | |
@@ -152,7 +152,7 @@ Same as EDRAM: work on a feature branch; open a PR and merge only when the devel
 1. Does he keep existing patient records anywhere that need importing (paper, spreadsheets)?
 2. How does he claim from medical aids today, and which physio tariff codes does he use most (for the price list)?
 3. When to move from the free plan to Supabase Pro (in his name).
-4. The app's address (`admin.knphysio.online`?), the file and invoice prefixes, and the clinic suite number.
+4. The file and invoice prefixes, and the clinic suite number.
 5. His HPCSA number and bank details for invoices.
 6. Which outcome measures he uses (beyond pain and range of motion), and his common exercises (to seed the library).
 7. A higher-resolution logo.
