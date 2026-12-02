@@ -8,6 +8,8 @@ import { friendlyError } from '../../lib/supabase';
 import { useOnline } from '../../lib/useOnline';
 import { useStaff } from '../auth/StaffContext';
 import { PageHeader } from '../../ui/PageHeader';
+import { Icon } from '../../ui/Icon';
+import { Link } from 'react-router';
 import { Field } from '../../ui/Field';
 import { ActionBar } from '../../ui/ActionBar';
 import { Icd10Import } from './Icd10Import';
@@ -93,6 +95,15 @@ export function SettingsPage() {
       })}
     >
       <PageHeader title="Settings" back="/more" sub={canEdit ? 'Shown on invoices and statements' : 'Only an admin can change these'} />
+      {canEdit ? (
+        <Link to="/go-access" className="card list-row settings-go">
+          <span className="list-main">
+            <strong>KN Physio Go access</strong>
+            <span className="muted small">Patients' app: who still needs their sign-in details, create logins, send details</span>
+          </span>
+          <Icon name="chevron" className="muted" />
+        </Link>
+      ) : null}
 
       <fieldset className="fieldset card" disabled={!canEdit}>
         <legend>Practice</legend>

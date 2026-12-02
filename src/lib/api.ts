@@ -673,6 +673,8 @@ export interface GoAccount {
   must_change_password: boolean;
   created_at: string;
   last_seen_at: string | null;
+  /** When sign-in details were last sent (null: not yet, or reset since) */
+  details_sent_at?: string | null;
 }
 
 export function useGoAccount(patientId: string) {
@@ -1342,7 +1344,7 @@ export function useCreateGoLogin() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { patientId: string; login: string }) => callGoLogin({ action: 'create', patient_id: v.patientId, login: v.login }),
-    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
+    onSuccess: (_d, v) => { void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }); void qc.invalidateQueries({ queryKey: ['go-access'] }); },
   });
 }
 
@@ -1350,6 +1352,50 @@ export function useResetGoPassword() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { patientId: string }) => callGoLogin({ action: 'reset', patient_id: v.patientId }),
-    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
+    onSuccess: (_d, v) => { void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }); void qc.invalidateQueries({ queryKey: ['go-access'] }); },
+  });
+}
+
+/** Every current patient with their KN Physio Go status (go_access_overview(), migration 0018). */
+export interface GoAccessRow {
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  phone: string | null;
+  email: string | null;
+  registered_at: string;
+  login: string | null;
+  login_email: string | null;
+  active: boolean | null;
+  must_change_password: boolean | null;
+  linked_at: string | null;
+  details_sent_at: string | null;
+  last_seen_at: string | null;
+}
+
+export function useGoAccessOverview(enabled = true) {
+  return useQuery({
+    queryKey: ['go-access'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('go_access_overview');
+      if (error) throw error;
+      return data as GoAccessRow[];
+    },
+  });
+}
+
+/** Remember that sign-in details were sent (when the WhatsApp message is opened). */
+export function useMarkDetailsSent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (patientId: string) => {
+      const { error } = await requireSupabase().rpc('go_details_sent', { p_patient_id: patientId });
+      if (error) throw error;
+    },
+    onSuccess: (_d, patientId) => {
+      void qc.invalidateQueries({ queryKey: ['go-account', patientId] });
+      void qc.invalidateQueries({ queryKey: ['go-access'] });
+    },
   });
 }

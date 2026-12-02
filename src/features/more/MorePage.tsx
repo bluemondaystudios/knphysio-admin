@@ -7,6 +7,7 @@ import { roleLabel } from '../../lib/roles';
 import { Icon, type IconName } from '../../ui/Icon';
 
 const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean; phoneOnly?: boolean; clinicianOnly?: boolean }[] = [
+  { label: 'KN Physio Go access', icon: 'phone', hint: 'Patients\' app logins: who still needs their sign-in details (admins)', to: '/go-access', adminOnly: true },
   { label: 'Visit requests', icon: 'calendar', hint: 'Home visits patients asked for in KN Physio Go', to: '/requests' },
   { label: 'Proof of payment', icon: 'cash', hint: 'Bank slips patients sent in KN Physio Go', to: '/proofs' },
   { label: 'Billing', icon: 'invoice', hint: 'Invoices, payments and medical aid claims', to: '/billing', phoneOnly: true },
