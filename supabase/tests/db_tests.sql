@@ -548,6 +548,67 @@ select pg_temp.ok(not exists (
     and (prosrc ~* '\mdelete\s+from\s+[a-z0-9_.]+\s*;' or prosrc ~* '\mupdate\s+[a-z0-9_.]+\s+set\s+[^;]*?;' and prosrc !~* '\mupdate\s+[a-z0-9_.]+\s+set\s+[^;]*\mwhere\M[^;]*;')),
   'no database function deletes or updates without a WHERE clause (Supabase would refuse it)');
 
+-- ===== KN Physio Go: patients see only their own =====
+reset role;
+insert into auth.users values
+  ('00000000-0000-0000-0000-0000000000b1', '27821234567@phone.knphysio.online'),
+  ('00000000-0000-0000-0000-0000000000b2', 'thandi@example.com');
+set role authenticated;
+select pg_temp.ok(public.go_login_email('082 123 4567') = '27821234567@phone.knphysio.online'
+                  and public.go_login_email('+27 82 123 4567') = '27821234567@phone.knphysio.online'
+                  and public.go_login_email(' Thandi@Example.com ') = 'thandi@example.com'
+                  and public.go_login_email('12345') is null, 'cellphone numbers and emails become logins');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select * from link_patient_account('a0000000-0000-0000-0000-000000000001', '082 123 4567') $q$, 'only an admin');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.expect_error($q$ select * from link_patient_account('a0000000-0000-0000-0000-000000000001', '083 999 9999') $q$, 'no login');
+select pg_temp.expect_error($q$ select * from link_patient_account('a0000000-0000-0000-0000-000000000001', 'doctor@example.com') $q$, 'staff member');
+select pg_temp.ok((select must_change_password and active from link_patient_account('a0000000-0000-0000-0000-000000000001', '082 123 4567')),
+                  'an admin links a cellphone login to a patient; they must choose a password');
+select pg_temp.expect_error($q$ select * from link_patient_account('a0000000-0000-0000-0000-000000000002', '082 123 4567') $q$, 'another patient');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select login = '082 123 4567' and active from patient_account_status('a0000000-0000-0000-0000-000000000001')), 'reception sees whether a patient has access');
+reset role;
+select pg_temp.expect_error($q$ insert into public.staff (user_id, display_name, role) values ('00000000-0000-0000-0000-0000000000b1', 'x', 'reception') $q$, 'belongs to a patient');
+set role authenticated;
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+insert into appointments (id, patient_id, starts_at, kind, notes) values
+  ('4b000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', now() + interval '5 days', 'home_visit', 'internal: gate code 1234'),
+  ('4b000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', now() + interval '5 days', 'home_visit', null);
+
+-- As the patient (no authenticator step for patients)
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select (go_me() ->> 'first_name') is not null and (go_me() ->> 'must_change_password')::boolean), 'the patient reads their own details');
+select go_password_changed();
+select pg_temp.ok(not (go_me() ->> 'must_change_password')::boolean, 'choosing a password is recorded');
+select pg_temp.ok((select array_agg(v.id) from go_visits() v) = array['4b000000-0000-0000-0000-000000000001'::uuid], 'the patient sees exactly their own visit, not another patient''s');
+select pg_temp.ok(not exists (select 1 from go_visits() v where to_jsonb(v)::text like '%gate code%'), 'internal booking notes are never shown to the patient');
+select pg_temp.ok((select count(*) from patients) + (select count(*) from appointments) + (select count(*) from invoices) + (select count(*) from staff)
+                  + (select count(*) from audit_log) + (select count(*) from access_log) + (select count(*) from medical_aid_memberships) = 0,
+                  'a patient sees nothing in the staff tables');
+select pg_temp.expect_error($q$ select patient_clinical_record('a0000000-0000-0000-0000-000000000001') $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select * from patient_clinical $q$, 'permission denied');
+select pg_temp.expect_error($q$ insert into patients (first_name, last_name, phone) values ('x', 'y', '1') $q$, 'row-level security');
+select pg_temp.ok(not exists (select 1 from whoami()), 'a patient is not staff');
+select pg_temp.expect_error($q$ select * from link_patient_account('a0000000-0000-0000-0000-000000000002', 'thandi@example.com') $q$, 'only an admin');
+
+-- Staff and strangers get nothing from the patient functions
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.expect_error($q$ select go_me() $q$, 'isn''t linked to a patient');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select pg_temp.expect_error($q$ select * from go_visits() $q$, 'isn''t linked to a patient');
+
+-- Removing access, and archived patients
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select set_patient_account_active('a0000000-0000-0000-0000-000000000001', false);
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.expect_error($q$ select go_me() $q$, 'isn''t linked to a patient');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select set_patient_account_active('a0000000-0000-0000-0000-000000000001', true);
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((go_me() ->> 'file_no') is not null, 'access restored');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

@@ -1,3 +1,4 @@
+import { GoAccessSection } from './GoAccessSection';
 import { Link, useNavigate, useParams } from 'react-router';
 import { usePatient, useReferrers, useSavePatient } from '../../lib/api';
 import { referrerLabel } from '../referrals/ReferrersPage';
@@ -67,6 +68,8 @@ export function PatientDetail() {
       ) : null}
 
       <PatientAppointments patientId={p.id} />
+
+      <GoAccessSection patient={p} />
 
       <VisitsSection patientId={p.id} />
 

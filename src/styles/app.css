@@ -496,3 +496,9 @@ details > summary { cursor: pointer; min-height: 32px; }
 .programme-list { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
 .programme-list li { line-height: 1.35; }
 .programme-item-head .list-main strong, .programme-item-head .list-main span { white-space: normal; overflow: visible; text-overflow: clip; }
+
+/* KN Physio Go access on the patient page */
+.go-card { display: grid; gap: 10px; padding: 14px 16px; border-left: 4px solid var(--gold); }
+.go-copy { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
+.go-copy code { word-break: break-all; }
+.steps li + li { margin-top: 8px; }

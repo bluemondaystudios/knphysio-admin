@@ -662,6 +662,52 @@ export async function recordLetterSent(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// KN Physio Go: patients' access to their own app (admins link logins; any staff can see the status)
+// ---------------------------------------------------------------------------
+
+export interface GoAccount {
+  login: string;
+  login_email: string;
+  active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+  last_seen_at: string | null;
+}
+
+export function useGoAccount(patientId: string) {
+  return useQuery({
+    queryKey: ['go-account', patientId],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('patient_account_status', { p_patient_id: patientId });
+      if (error) throw error;
+      return ((data as GoAccount[])[0] ?? null);
+    },
+  });
+}
+
+export function useLinkGoAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { patientId: string; login: string }) => {
+      const { error } = await requireSupabase().rpc('link_patient_account', { p_patient_id: v.patientId, p_login: v.login });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
+  });
+}
+
+export function useSetGoAccountActive() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { patientId: string; active: boolean }) => {
+      const { error } = await requireSupabase().rpc('set_patient_account_active', { p_patient_id: v.patientId, p_active: v.active });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Access log (admins): who looked at clinical information
 // ---------------------------------------------------------------------------
 
