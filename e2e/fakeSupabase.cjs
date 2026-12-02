@@ -38,6 +38,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     referrers: [],
     patient_accounts: [],
     visit_requests: [],
+    exercise_sessions: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -257,6 +258,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         home_programmes: clin ? db.home_programmes : null,
         home_programme_items: clin ? db.home_programme_items : null,
         report_letters: clin ? db.report_letters : null,
+        exercise_sessions: clin ? db.exercise_sessions : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -304,7 +306,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         .sort((a, b) => (a.measured_on + a.created_at < b.measured_on + b.created_at ? -1 : 1));
       const programmes = db.home_programmes.filter((hp) => hp.patient_id === p_patient_id)
         .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.created_at < b.created_at ? 1 : -1))
-        .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position) }));
+        .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position),
+          sessions: db.exercise_sessions.filter((x) => x.programme_id === hp.id).sort((a, b) => b.done_on.localeCompare(a.done_on)).map(({ done_on, feeling, note }) => ({ done_on, feeling, note })) }));
       const letters = db.report_letters.filter((l) => l.patient_id === p_patient_id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
       return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters };
     },
@@ -442,6 +445,21 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       const row = { user_id: uid, patient_id: p_patient_id, login: String(p_login).trim(), login_email: email, must_change_password: true, active: true, created_at: now(), last_seen_at: null };
       db.patient_accounts.push(row);
       return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
+    },
+    programme_adherence: () => {
+      clinicianOnly();
+      log(null, 'view_adherence');
+      const day = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+      return db.home_programmes.filter((hp) => hp.status === 'active').map((hp) => {
+        const p = db.patients.find((x) => x.id === hp.patient_id) ?? {};
+        const acc = db.patient_accounts.find((a) => a.patient_id === p.id);
+        const ss = db.exercise_sessions.filter((x) => x.programme_id === hp.id);
+        const within = (n) => ss.filter((x) => x.done_on > day(n));
+        return { programme_id: hp.id, patient_id: p.id, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null,
+          title: hp.title, started: hp.created_at, uses_go: !!(acc && acc.active), last_seen_at: acc?.last_seen_at ?? null,
+          done_7: within(7).length, done_28: within(28).length, last_done: ss.map((x) => x.done_on).sort().pop() ?? null,
+          hard_7: within(7).filter((x) => x.feeling === 'hard').length };
+      }).sort((a, b) => Number(b.uses_go) - Number(a.uses_go) || a.done_7 - b.done_7);
     },
     visit_request_list: ({ p_waiting_only }) => db.visit_requests
       .filter((r) => r.status === 'waiting' || !p_waiting_only)
@@ -725,7 +743,12 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     db.visit_requests.push(row);
     return row;
   };
-  return { handle, db, storage, setUser, addLogin, addVisitRequest };
+  /** The patient ticks off a day in KN Physio Go (go_log_session()) */
+  const addSession = (programme_id, done_on, feeling = 'ok', note = null) => {
+    const hp = db.home_programmes.find((x) => x.id === programme_id);
+    db.exercise_sessions.push({ id: uuid(), programme_id, patient_id: hp.patient_id, done_on, feeling, note, created_at: now() });
+  };
+  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession };
 }
 
 module.exports = { createFakeSupabase };

@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { EncounterKind, LetterKind, LetterTextKey, Referrer, ReportLetter, VisitRequest } from './types';
+import type { EncounterKind, LetterKind, LetterTextKey, ProgrammeAdherence, Referrer, ReportLetter, VisitRequest } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -1221,5 +1221,19 @@ export function useDeclineVisitRequest() {
       if (error) throw error;
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['visit-requests'] }),
+  });
+}
+
+/** Active programmes and how often each was ticked off in KN Physio Go (clinicians; every load is logged). */
+export function useProgrammeAdherence() {
+  return useQuery({
+    queryKey: ['programme-adherence'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('programme_adherence');
+      if (error) throw error;
+      return data as ProgrammeAdherence[];
+    },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 }

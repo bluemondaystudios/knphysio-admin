@@ -28,6 +28,7 @@ import { ClinicalRecordPage } from './features/clinical/ClinicalRecordPage';
 import { NoteEditorPage } from './features/clinical/NoteEditorPage';
 import { AccessLogPage } from './features/logs/AccessLogPage';
 import { VisitRequestsPage } from './features/requests/VisitRequestsPage';
+import { CheckInsPage } from './features/exercises/CheckInsPage';
 
 // Hash routes (#/patients) because GitHub Pages can't rewrite deep links to index.html.
 export const router = createHashRouter([
@@ -73,6 +74,7 @@ export const router = createHashRouter([
       { path: 'reports', element: <ReportsPage /> },
       { path: 'diary', element: <DiaryPage /> },
       { path: 'requests', element: <VisitRequestsPage /> },
+      { path: 'check-ins', element: <CheckInsPage /> },
       { path: 'backup', element: <BackupPage /> },
       { path: 'more', element: <MorePage /> },
       { path: '*', element: <Navigate to="/" replace /> },

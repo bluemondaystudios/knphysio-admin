@@ -421,6 +421,31 @@ export interface HomeProgramme {
   created_at: string;
   updated_at: string;
   items: (ProgrammeItem & { id: string; position: number })[];
+  /** Days the patient ticked off in KN Physio Go, last six weeks, newest first (migration 0014) */
+  sessions?: ExerciseSession[];
+}
+
+export type SessionFeeling = 'easy' | 'ok' | 'hard';
+export interface ExerciseSession {
+  done_on: string;
+  feeling: SessionFeeling;
+  note: string | null;
+}
+
+/** One active programme and how often it was done (programme_adherence()) */
+export interface ProgrammeAdherence {
+  programme_id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  title: string;
+  started: string;
+  uses_go: boolean;
+  last_seen_at: string | null;
+  done_7: number;
+  done_28: number;
+  last_done: string | null;
+  hard_7: number;
 }
 
 export interface Referrer {

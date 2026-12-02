@@ -664,6 +664,58 @@ select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
 select pg_temp.ok(not exists (select 1 from visit_request_list(false)) and (select count(*) from visit_requests) = 0, 'a stranger sees no requests');
 select pg_temp.expect_error($q$ select decline_visit_request(null, 'x') $q$, 'Not allowed');
 
+-- ===== KN Physio Go: home exercises =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+create temp table go_progs as
+  select (select id from save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, 'Back programme', 'Every morning, gently',
+            '[{"name": "Bridge", "instructions": "Lift your hips", "image_path": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg", "sets": 3, "reps": 10},
+              {"name": "Cat-camel", "instructions": "Slowly", "sets": 2, "reps": 8}]'::jsonb)) as p1,
+         (select id from save_programme(null, 'a0000000-0000-0000-0000-000000000002', null, 'Neck programme', null,
+            '[{"name": "Chin tuck", "image_path": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg", "reps": 10}]'::jsonb)) as p2;
+grant select on go_progs to authenticated;
+insert into storage.objects (bucket_id, name) values ('exercise-images', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg'), ('exercise-images', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_programmes()) = 1 and go_programmes() -> 0 ->> 'title' = 'Back programme'
+                   and jsonb_array_length(go_programmes() -> 0 -> 'items') = 2 and (go_programmes() -> 0 -> 'items' -> 0 ->> 'sets')::int = 3),
+                  'a patient sees their own active programme with its exercises in order');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'exercise-images') = 1
+                  and exists (select 1 from storage.objects where name = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg'),
+                  'a patient can open the pictures in their programme, and no others');
+select go_log_session((select p1 from go_progs), current_date, 'hard', 'Tight on the left');
+select go_log_session((select p1 from go_progs), current_date, 'ok', null);
+select go_log_session((select p1 from go_progs), current_date - 3, 'easy');
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 2
+                   and go_programmes() -> 0 -> 'sessions' -> 0 ->> 'feeling' = 'ok'), 'ticking a day off twice keeps one tick, with the latest feeling');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date - 9) $q$, 'last seven days');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date + 2) $q$, 'last seven days');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date, 'great') $q$, 'how it felt');
+select pg_temp.expect_error($q$ select go_log_session((select p2 from go_progs), current_date) $q$, 'isn''t active');
+select go_undo_session((select p1 from go_progs), current_date - 3);
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 1), 'a tick can be undone');
+select pg_temp.expect_error($q$ select * from exercise_sessions $q$, 'permission denied');
+select pg_temp.expect_error($q$ select * from programme_adherence() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select go_undo_session((select p1 from go_progs), current_date);
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 0 and go_programmes() -> 0 ->> 'title' = 'Neck programme'),
+                  'another patient sees only their own programme, and can''t untick someone else''s day');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'programmes' -> 0 -> 'sessions') = 1),
+                  'the clinician sees the patient''s ticks on the clinical record');
+select pg_temp.ok((select done_7 = 1 and uses_go and hard_7 = 0 from programme_adherence() where programme_id = (select p1 from go_progs)),
+                  'the clinician sees who keeps up');
+select pg_temp.ok(exists (select 1 from access_log where action = 'view_adherence'), 'looking at who keeps up is logged');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select * from programme_adherence() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select set_programme_status((select p1 from go_progs), 'stopped');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok(go_programmes() = '[]'::jsonb and (select count(*) from storage.objects) = 0, 'a stopped programme and its pictures disappear from the app');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date) $q$, 'isn''t active');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.expect_error($q$ select go_programmes() $q$, 'isn''t linked');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
