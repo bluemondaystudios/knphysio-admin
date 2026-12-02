@@ -2892,4 +2892,1060 @@ grant execute on function public.go_me() to authenticated;
 grant execute on function public.go_password_changed() to authenticated;
 grant execute on function public.go_visits() to authenticated;
 
+-- ======================================================================
+-- 0013_visit_requests.sql
+-- ======================================================================
+-- KN Physio Administrative: KN Physio Go phase 1, asking for a home visit
+--   A patient asks for a home visit in KN Physio Go: the day they'd like, a time of day, where, and why.
+--   The request appears in the admin app. Staff book it (the booking goes into the diary in the same step) or
+--   decline it with a message the patient sees. The patient can withdraw a request while it's waiting.
+--
+--   * visit_requests: staff can read them (RLS); nobody writes them directly. Patients write through
+--     go_request_visit() / go_withdraw_request(); staff through book_visit_request() / decline_visit_request().
+--   * appointments.visit_address: where a visit happens when it isn't the patient's usual address.
+--   * booking_source gains 'app' (booked from a KN Physio Go request).
+
+alter type public.booking_source add value if not exists 'app';
+
+alter table public.appointments add column visit_address text;
+
+create table public.visit_requests (
+  id             uuid primary key default gen_random_uuid(),
+  patient_id     uuid not null references public.patients (id),
+  requested_by   uuid default auth.uid() references auth.users (id),
+  preferred_date date not null,
+  preferred_time text not null default 'any' check (preferred_time in ('morning', 'afternoon', 'late', 'any')),
+  address        text not null check (btrim(address) <> ''),
+  reason         text not null check (btrim(reason) <> ''),
+  phone          text,
+  status         text not null default 'waiting' check (status in ('waiting', 'booked', 'declined', 'withdrawn')),
+  appointment_id uuid references public.appointments (id),
+  reply          text,                -- the practice's message to the patient (why it was declined, or a note with the booking)
+  decided_by     uuid references auth.users (id),
+  decided_at     timestamptz,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  constraint booked_has_appointment check ((status = 'booked') = (appointment_id is not null))
+);
+create index visit_requests_status_idx on public.visit_requests (status, preferred_date);
+create index visit_requests_patient_idx on public.visit_requests (patient_id, created_at desc);
+create trigger audit after insert or update or delete on public.visit_requests for each row execute function public.write_audit_log();
+create trigger set_updated_at before update on public.visit_requests for each row execute function public.set_updated_at();
+alter table public.visit_requests enable row level security;
+create policy staff_read on public.visit_requests for select to authenticated using (public.is_staff());
+grant select on public.visit_requests to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Patients (KN Physio Go)
+-- ---------------------------------------------------------------------------
+
+create or replace function public.go_request_visit(p_date date, p_time text, p_address text, p_reason text, p_phone text default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_pid   uuid := public.my_patient_id();
+  v_today date := (now() at time zone 'Africa/Johannesburg')::date;
+  v_id    uuid;
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  if p_date is null or p_date < v_today then
+    raise exception 'Choose a day from today onwards';
+  end if;
+  if p_date > v_today + 90 then
+    raise exception 'Choose a day in the next three months';
+  end if;
+  if extract(isodow from p_date) = 7 then
+    raise exception 'Home visits are Monday to Saturday. Choose another day.';
+  end if;
+  if coalesce(p_time, '') not in ('morning', 'afternoon', 'late', 'any') then
+    raise exception 'Choose a time of day';
+  end if;
+  if btrim(coalesce(p_address, '')) = '' then
+    raise exception 'Enter the address for the visit';
+  end if;
+  if btrim(coalesce(p_reason, '')) = '' then
+    raise exception 'Tell us briefly what the visit is for';
+  end if;
+  if (select count(*) from public.visit_requests where patient_id = v_pid and status = 'waiting') >= 2 then
+    raise exception 'You already have two requests waiting. We''ll reply to those first.';
+  end if;
+
+  insert into public.visit_requests (patient_id, preferred_date, preferred_time, address, reason, phone)
+  values (v_pid, p_date, p_time, btrim(p_address), btrim(p_reason), nullif(btrim(coalesce(p_phone, '')), ''))
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create or replace function public.go_withdraw_request(p_request_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  update public.visit_requests set status = 'withdrawn', decided_at = now()
+  where id = p_request_id and patient_id = v_pid and status = 'waiting';
+  if not found then
+    raise exception 'This request has already been answered. Contact the practice to change a booking.';
+  end if;
+end;
+$$;
+
+-- The patient's own requests: waiting ones, and those answered in the last 90 days
+create or replace function public.go_requests()
+returns table (id uuid, preferred_date date, preferred_time text, address text, reason text, status text, reply text,
+               created_at timestamptz, decided_at timestamptz, starts_at timestamptz, clinician_name text)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return query
+    select r.id, r.preferred_date, r.preferred_time, r.address, r.reason, r.status, r.reply, r.created_at, r.decided_at,
+           a.starts_at, (select s.display_name from public.staff s where s.user_id = a.clinician_id)
+    from public.visit_requests r left join public.appointments a on a.id = r.appointment_id
+    where r.patient_id = v_pid and (r.status = 'waiting' or r.created_at >= now() - interval '90 days')
+    order by r.created_at desc;
+end;
+$$;
+
+-- go_visits(): a booking's own visit address comes first, then the patient's address
+create or replace function public.go_visits()
+returns table (id uuid, starts_at timestamptz, duration_minutes int, kind public.encounter_kind, status public.appointment_status,
+               reason text, clinician_name text, address text)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return query
+    select a.id, a.starts_at, a.duration_minutes, a.kind, a.status, a.reason,
+           (select s.display_name from public.staff s where s.user_id = a.clinician_id),
+           case when a.kind = 'home_visit' then coalesce(nullif(btrim(a.visit_address), ''), (select p.address from public.patients p where p.id = v_pid)) end
+    from public.appointments a
+    where a.patient_id = v_pid and a.starts_at >= now() - interval '90 days'
+    order by a.starts_at;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Staff (admin app)
+-- ---------------------------------------------------------------------------
+
+-- Book a request: creates the diary booking and marks the request booked, in one step
+create or replace function public.book_visit_request(p_request_id uuid, p_starts_at timestamptz, p_duration_minutes int,
+                                                     p_clinician_id uuid, p_kind public.encounter_kind default 'home_visit',
+                                                     p_reason text default null, p_notes text default null, p_reply text default null)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_req public.visit_requests;
+  v_app uuid;
+  v_home text;
+begin
+  if not public.is_staff() then
+    raise exception 'Not allowed';
+  end if;
+  select * into v_req from public.visit_requests where id = p_request_id for update;
+  if not found then
+    raise exception 'Request not found';
+  end if;
+  if v_req.status <> 'waiting' then
+    raise exception 'This request is already %', v_req.status;
+  end if;
+  if p_starts_at is null then
+    raise exception 'Choose the date and time';
+  end if;
+  if p_clinician_id is not null and not exists (select 1 from public.staff where user_id = p_clinician_id and role = 'clinician' and active) then
+    raise exception 'Choose a clinician';
+  end if;
+
+  select address into v_home from public.patients where id = v_req.patient_id;
+  insert into public.appointments (patient_id, starts_at, duration_minutes, kind, reason, clinician_id, status, source, notes, visit_address)
+  values (v_req.patient_id, p_starts_at, coalesce(p_duration_minutes, 60), coalesce(p_kind, 'home_visit'),
+          coalesce(nullif(btrim(p_reason), ''), v_req.reason), p_clinician_id, 'booked', 'app', nullif(btrim(coalesce(p_notes, '')), ''),
+          case when lower(btrim(v_req.address)) is distinct from lower(btrim(coalesce(v_home, ''))) then v_req.address end)
+  returning id into v_app;
+
+  update public.visit_requests
+  set status = 'booked', appointment_id = v_app, reply = nullif(btrim(coalesce(p_reply, '')), ''), decided_by = auth.uid(), decided_at = now()
+  where id = p_request_id;
+  return v_app;
+end;
+$$;
+
+create or replace function public.decline_visit_request(p_request_id uuid, p_reply text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Not allowed';
+  end if;
+  if btrim(coalesce(p_reply, '')) = '' then
+    raise exception 'Write a short message for the patient: they''ll see it in the app';
+  end if;
+  update public.visit_requests set status = 'declined', reply = btrim(p_reply), decided_by = auth.uid(), decided_at = now()
+  where id = p_request_id and status = 'waiting';
+  if not found then
+    raise exception 'This request has already been answered or withdrawn';
+  end if;
+end;
+$$;
+
+-- Requests for the admin app, with the patient's name and phone
+create or replace function public.visit_request_list(p_waiting_only boolean default true)
+returns table (id uuid, patient_id uuid, patient_name text, file_no text, patient_phone text, patient_address text,
+               preferred_date date, preferred_time text, address text, reason text, phone text, status text, reply text,
+               appointment_id uuid, starts_at timestamptz, created_at timestamptz, decided_at timestamptz, decided_by_name text)
+language sql stable security definer set search_path = public as $$
+  select r.id, r.patient_id, concat_ws(' ', coalesce(nullif(p.preferred_name, ''), p.first_name), p.last_name), p.file_no, p.phone, p.address,
+         r.preferred_date, r.preferred_time, r.address, r.reason, r.phone, r.status, r.reply,
+         r.appointment_id, a.starts_at, r.created_at, r.decided_at, (select s.display_name from public.staff s where s.user_id = r.decided_by)
+  from public.visit_requests r
+  join public.patients p on p.id = r.patient_id
+  left join public.appointments a on a.id = r.appointment_id
+  where public.is_staff()
+    and (r.status = 'waiting' or (not p_waiting_only and r.created_at >= now() - interval '180 days'))
+  order by (r.status = 'waiting') desc, case when r.status = 'waiting' then r.preferred_date end, r.created_at desc;
+$$;
+
+revoke execute on function public.go_request_visit(date, text, text, text, text) from public, anon;
+revoke execute on function public.go_withdraw_request(uuid) from public, anon;
+revoke execute on function public.go_requests() from public, anon;
+revoke execute on function public.book_visit_request(uuid, timestamptz, int, uuid, public.encounter_kind, text, text, text) from public, anon;
+revoke execute on function public.decline_visit_request(uuid, text) from public, anon;
+revoke execute on function public.visit_request_list(boolean) from public, anon;
+grant execute on function public.go_request_visit(date, text, text, text, text) to authenticated;
+grant execute on function public.go_withdraw_request(uuid) to authenticated;
+grant execute on function public.go_requests() to authenticated;
+grant execute on function public.book_visit_request(uuid, timestamptz, int, uuid, public.encounter_kind, text, text, text) to authenticated;
+grant execute on function public.decline_visit_request(uuid, text) to authenticated;
+grant execute on function public.visit_request_list(boolean) to authenticated;
+
+-- ======================================================================
+-- 0014_go_exercises.sql
+-- ======================================================================
+-- KN Physio Administrative: KN Physio Go phase 2, home exercises in the patients' app
+--   Patients see their active home exercise programmes in KN Physio Go (with the pictures) and tick off the days
+--   they did them, with how it felt. Kabelo sees it on the clinical record and in "Home exercise check-ins".
+--
+--   * exercise_sessions: one row per programme per day done. Clinical: no grants. Patients write through
+--     go_log_session() / go_undo_session() (their own active programmes, the last 7 days only).
+--   * go_programmes(): the patient's active programmes with exercises and the last six weeks' ticks.
+--   * Storage: a patient may open an exercise picture only if it's in one of their active programmes.
+--   * patient_clinical_record() returns each programme's recent sessions; programme_adherence() lists every
+--     active programme with how often it was done (clinicians; logged as 'view_adherence').
+
+create table public.exercise_sessions (
+  id           uuid primary key default gen_random_uuid(),
+  programme_id uuid not null references public.home_programmes (id),
+  patient_id   uuid not null references public.patients (id),
+  done_on      date not null,
+  feeling      text not null default 'ok' check (feeling in ('easy', 'ok', 'hard')),
+  note         text check (length(note) <= 300),
+  created_by   uuid default auth.uid() references auth.users (id),
+  created_at   timestamptz not null default now(),
+  unique (programme_id, done_on)
+);
+create index on public.exercise_sessions (patient_id, done_on desc);
+create trigger audit after insert or update or delete on public.exercise_sessions for each row execute function public.write_audit_log('clinical');
+alter table public.exercise_sessions enable row level security;   -- no policies and no grants: functions only
+
+alter table public.access_log drop constraint access_log_action_check;
+alter table public.access_log add constraint access_log_action_check
+  check (action in ('view_clinical_record', 'view_documents', 'open_document', 'export_clinical', 'share_programme',
+                    'create_report', 'send_report', 'view_adherence'));
+
+-- ---------------------------------------------------------------------------
+-- Patients (KN Physio Go)
+-- ---------------------------------------------------------------------------
+
+create or replace function public.go_programmes()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', hp.id, 'title', hp.title, 'notes', hp.notes, 'created_at', hp.created_at, 'updated_at', hp.updated_at,
+             'items', coalesce((
+               select jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'instructions', i.instructions, 'image_path', i.image_path,
+                                                   'sets', i.sets, 'reps', i.reps, 'hold_seconds', i.hold_seconds, 'frequency', i.frequency, 'notes', i.notes)
+                                order by i.position)
+               from public.home_programme_items i where i.programme_id = hp.id), '[]'::jsonb),
+             'sessions', coalesce((
+               select jsonb_agg(jsonb_build_object('done_on', es.done_on, 'feeling', es.feeling, 'note', es.note) order by es.done_on desc)
+               from public.exercise_sessions es where es.programme_id = hp.id and es.done_on >= current_date - 42), '[]'::jsonb))
+           order by hp.created_at desc)
+    from public.home_programmes hp
+    where hp.patient_id = v_pid and hp.status = 'active'), '[]'::jsonb);
+end;
+$$;
+
+-- Tick off a day (today, or up to a week back). Ticking the same day again updates how it felt.
+create or replace function public.go_log_session(p_programme_id uuid, p_done_on date, p_feeling text default 'ok', p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_pid   uuid := public.my_patient_id();
+  v_today date := (now() at time zone 'Africa/Johannesburg')::date;
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  if not exists (select 1 from public.home_programmes where id = p_programme_id and patient_id = v_pid and status = 'active') then
+    raise exception 'This programme isn''t active any more. Ask Kabelo for your current exercises.';
+  end if;
+  if p_done_on is null or p_done_on > v_today or p_done_on < v_today - 7 then
+    raise exception 'You can tick off today or the last seven days';
+  end if;
+  if coalesce(p_feeling, '') not in ('easy', 'ok', 'hard') then
+    raise exception 'Choose how it felt';
+  end if;
+  insert into public.exercise_sessions (programme_id, patient_id, done_on, feeling, note)
+  values (p_programme_id, v_pid, p_done_on, p_feeling, nullif(btrim(coalesce(p_note, '')), ''))
+  on conflict (programme_id, done_on) do update set feeling = excluded.feeling, note = excluded.note;
+end;
+$$;
+
+-- Untick a day (a mistake), within the last seven days. The change log keeps it.
+create or replace function public.go_undo_session(p_programme_id uuid, p_done_on date)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_pid   uuid := public.my_patient_id();
+  v_today date := (now() at time zone 'Africa/Johannesburg')::date;
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  if p_done_on is null or p_done_on < v_today - 7 then
+    raise exception 'You can only change the last seven days';
+  end if;
+  delete from public.exercise_sessions
+  where programme_id = p_programme_id and patient_id = v_pid and done_on = p_done_on;
+end;
+$$;
+
+-- May the signed-in patient open this exercise picture? Only pictures in their own active programmes.
+create or replace function public.go_can_see_exercise_image(p_name text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.home_programme_items i join public.home_programmes hp on hp.id = i.programme_id
+    where i.image_path = p_name and hp.status = 'active' and hp.patient_id = public.my_patient_id());
+$$;
+
+create policy exercise_images_patient_read on storage.objects for select to authenticated
+  using (bucket_id = 'exercise-images' and public.go_can_see_exercise_image(name));
+
+-- ---------------------------------------------------------------------------
+-- Clinicians (admin app)
+-- ---------------------------------------------------------------------------
+
+-- Every active programme, with how often the patient ticked it off. Logged once per look.
+create or replace function public.programme_adherence()
+returns table (programme_id uuid, patient_id uuid, patient_name text, file_no text, title text, started timestamptz,
+               uses_go boolean, last_seen_at timestamptz, done_7 int, done_28 int, last_done date, hard_7 int)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  if not public.is_clinician() then
+    raise exception 'Not allowed: clinical information is for clinicians only';
+  end if;
+  perform public.log_access(null, 'view_adherence');
+  return query
+    select hp.id, p.id, concat_ws(' ', coalesce(nullif(p.preferred_name, ''), p.first_name), p.last_name), p.file_no, hp.title, hp.created_at,
+           (pa.user_id is not null and pa.active), pa.last_seen_at,
+           (select count(*)::int from public.exercise_sessions es where es.programme_id = hp.id and es.done_on > current_date - 7),
+           (select count(*)::int from public.exercise_sessions es where es.programme_id = hp.id and es.done_on > current_date - 28),
+           (select max(es.done_on) from public.exercise_sessions es where es.programme_id = hp.id),
+           (select count(*)::int from public.exercise_sessions es where es.programme_id = hp.id and es.done_on > current_date - 7 and es.feeling = 'hard')
+    from public.home_programmes hp
+    join public.patients p on p.id = hp.patient_id and not p.archived
+    left join public.patient_accounts pa on pa.patient_id = p.id
+    where hp.status = 'active'
+    order by (pa.user_id is not null and pa.active) desc, 9, p.last_name, p.first_name;
+end;
+$$;
+
+create or replace function public.patient_clinical_record(p_patient_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_result jsonb;
+begin
+  if not public.is_clinician() then
+    raise exception 'Not allowed: clinical information is for clinicians only';
+  end if;
+  if not exists (select 1 from public.patients where id = p_patient_id) then
+    raise exception 'Patient not found';
+  end if;
+  perform public.log_access(p_patient_id, 'view_clinical_record');
+
+  select jsonb_build_object(
+    'summary', (select to_jsonb(pc) from public.patient_clinical pc where pc.patient_id = p_patient_id),
+    'notes', coalesce((
+      select jsonb_agg(to_jsonb(n) || jsonb_build_object('author_name', s.display_name)
+                       order by n.created_at desc)
+      from public.clinical_notes n left join public.staff s on s.user_id = n.author
+      where n.patient_id = p_patient_id
+        and (n.signed_at is not null or n.author = auth.uid())   -- others' unsigned drafts stay private
+    ), '[]'::jsonb),
+    'plans', coalesce((
+      select jsonb_agg(to_jsonb(tp) || jsonb_build_object('sessions_done', (
+               select count(*) from public.encounters e
+               where e.patient_id = tp.patient_id
+                 and (e.seen_at at time zone 'Africa/Johannesburg')::date between tp.started_on and coalesce(tp.ended_on, 'infinity'::date)))
+             order by (tp.status = 'active') desc, tp.started_on desc, tp.created_at desc)
+      from public.treatment_plans tp where tp.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    'measures', coalesce((
+      select jsonb_agg(to_jsonb(m) order by m.measured_on, m.created_at)
+      from public.outcome_measures m where m.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    'programmes', coalesce((
+      select jsonb_agg(to_jsonb(hp) || jsonb_build_object('items', coalesce((
+               select jsonb_agg(to_jsonb(i) order by i.position) from public.home_programme_items i where i.programme_id = hp.id
+             ), '[]'::jsonb),
+             -- what the patient ticked off in KN Physio Go over the last six weeks
+             'sessions', coalesce((
+               select jsonb_agg(jsonb_build_object('done_on', es.done_on, 'feeling', es.feeling, 'note', es.note) order by es.done_on desc)
+               from public.exercise_sessions es where es.programme_id = hp.id and es.done_on >= current_date - 42
+             ), '[]'::jsonb))
+             order by (hp.status = 'active') desc, hp.created_at desc)
+      from public.home_programmes hp where hp.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    'letters', coalesce((
+      select jsonb_agg(to_jsonb(rl) order by rl.created_at desc)
+      from public.report_letters rl where rl.patient_id = p_patient_id
+    ), '[]'::jsonb)
+  ) into v_result;
+  return v_result;
+end;
+$$;
+
+create or replace function public.backup_restricted_data()
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_clinical boolean := public.is_clinician();
+  v_result   jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Not allowed: only an admin can make a backup';
+  end if;
+
+  select jsonb_build_object(
+    'includes_clinical', v_clinical,
+    'documents', coalesce((
+      select jsonb_agg(to_jsonb(d) order by d.uploaded_at)
+      from public.documents d
+      where v_clinical or not public.is_clinical_kind(d.kind)
+    ), '[]'::jsonb),
+    'patient_clinical', case when v_clinical then coalesce((select jsonb_agg(to_jsonb(c) order by c.patient_id) from public.patient_clinical c), '[]'::jsonb) end,
+    -- Signed notes only: unsigned drafts are private to their author
+    'clinical_notes', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(n) order by n.created_at) from public.clinical_notes n where n.signed_at is not null
+    ), '[]'::jsonb) end,
+    'treatment_plans', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(tp) order by tp.created_at) from public.treatment_plans tp
+    ), '[]'::jsonb) end,
+    'outcome_measures', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(m) order by m.measured_on, m.created_at) from public.outcome_measures m
+    ), '[]'::jsonb) end,
+    'home_programmes', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(hp) order by hp.created_at) from public.home_programmes hp
+    ), '[]'::jsonb) end,
+    'home_programme_items', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(i) order by i.programme_id, i.position) from public.home_programme_items i
+    ), '[]'::jsonb) end,
+    'report_letters', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(rl) order by rl.created_at) from public.report_letters rl
+    ), '[]'::jsonb) end,
+    'exercise_sessions', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(es) order by es.done_on, es.created_at) from public.exercise_sessions es
+    ), '[]'::jsonb) end
+  ) into v_result;
+
+  if v_clinical then
+    insert into public.access_log (patient_id, action, detail)
+    values (null, 'export_clinical', format('Backup with clinical records of %s patients',
+      (select count(distinct patient_id) from (
+         select patient_id from public.clinical_notes where signed_at is not null
+         union select patient_id from public.treatment_plans
+         union select patient_id from public.outcome_measures
+         union select patient_id from public.home_programmes
+         union select patient_id from public.report_letters) x)));
+  end if;
+  return v_result;
+end;
+$$;
+
+revoke execute on function public.go_programmes() from public, anon;
+revoke execute on function public.go_log_session(uuid, date, text, text) from public, anon;
+revoke execute on function public.go_undo_session(uuid, date) from public, anon;
+revoke execute on function public.go_can_see_exercise_image(text) from public, anon;
+revoke execute on function public.programme_adherence() from public, anon;
+grant execute on function public.go_programmes() to authenticated;
+grant execute on function public.go_log_session(uuid, date, text, text) to authenticated;
+grant execute on function public.go_undo_session(uuid, date) to authenticated;
+grant execute on function public.go_can_see_exercise_image(text) to authenticated;
+grant execute on function public.programme_adherence() to authenticated;
+
+-- ======================================================================
+-- 0015_go_progress.sql
+-- ======================================================================
+-- KN Physio Administrative: KN Physio Go phase 3, progress and a pain check-in
+--   Patients see their treatment plans (condition, goals, sessions) and the scores Kabelo recorded, charted, in
+--   KN Physio Go, and can check in with their pain (0–10) once a day. Kabelo sees the check-ins on the clinical
+--   record and in "Check-ins from KN Physio Go", and Today says when someone reported high pain.
+--
+--   * pain_checkins: one per patient per day. Clinical: no grants. Written through go_pain_checkin().
+--   * go_progress(): the patient's plans (active, or ended in the last year), their scores (never the clinician's
+--     notes on a score), and six months of check-ins.
+--   * Clinicians: patient_clinical_record() returns 'checkins'; recent_pain_checkins() (logged 'view_checkins');
+--     high_pain_count() (a number only, so Today can show it without opening anyone's record).
+
+create table public.pain_checkins (
+  id          uuid primary key default gen_random_uuid(),
+  patient_id  uuid not null references public.patients (id),
+  checked_on  date not null,
+  pain        smallint not null check (pain between 0 and 10),
+  note        text check (length(note) <= 300),
+  created_by  uuid default auth.uid() references auth.users (id),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (patient_id, checked_on)
+);
+create trigger audit after insert or update or delete on public.pain_checkins for each row execute function public.write_audit_log('clinical');
+create trigger set_updated_at before update on public.pain_checkins for each row execute function public.set_updated_at();
+alter table public.pain_checkins enable row level security;   -- no policies and no grants: functions only
+
+alter table public.access_log drop constraint access_log_action_check;
+alter table public.access_log add constraint access_log_action_check
+  check (action in ('view_clinical_record', 'view_documents', 'open_document', 'export_clinical', 'share_programme',
+                    'create_report', 'send_report', 'view_adherence', 'view_checkins'));
+
+-- ---------------------------------------------------------------------------
+-- Patients (KN Physio Go)
+-- ---------------------------------------------------------------------------
+
+-- Today's pain, 0–10. Checking in again today replaces it.
+create or replace function public.go_pain_checkin(p_pain int, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  if p_pain is null or p_pain not between 0 and 10 then
+    raise exception 'Choose a number from 0 (no pain) to 10 (worst pain)';
+  end if;
+  insert into public.pain_checkins (patient_id, checked_on, pain, note)
+  values (v_pid, (now() at time zone 'Africa/Johannesburg')::date, p_pain, nullif(btrim(coalesce(p_note, '')), ''))
+  on conflict (patient_id, checked_on) do update set pain = excluded.pain, note = excluded.note;
+end;
+$$;
+
+create or replace function public.go_progress()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return jsonb_build_object(
+    'plans', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', tp.id, 'condition', tp.condition, 'goals', tp.goals, 'status', tp.status, 'started_on', tp.started_on,
+               'ended_on', tp.ended_on, 'planned_sessions', tp.planned_sessions,
+               'sessions_done', (select count(*) from public.encounters e
+                                 where e.patient_id = tp.patient_id
+                                   and (e.seen_at at time zone 'Africa/Johannesburg')::date between tp.started_on and coalesce(tp.ended_on, 'infinity'::date)))
+             order by (tp.status = 'active') desc, tp.started_on desc)
+      from public.treatment_plans tp
+      where tp.patient_id = v_pid and (tp.status = 'active' or tp.ended_on >= current_date - 365)), '[]'::jsonb),
+    'measures', coalesce((
+      select jsonb_agg(jsonb_build_object('id', m.id, 'plan_id', m.plan_id, 'measured_on', m.measured_on, 'kind', m.kind, 'label', m.label,
+                                          'side', m.side, 'value', m.value, 'scale_max', m.scale_max, 'unit', m.unit, 'created_at', m.created_at)
+             order by m.measured_on, m.created_at)
+      from public.outcome_measures m
+      where m.patient_id = v_pid and m.measured_on >= current_date - 365), '[]'::jsonb),
+    'checkins', coalesce((
+      select jsonb_agg(jsonb_build_object('checked_on', pc.checked_on, 'pain', pc.pain, 'note', pc.note) order by pc.checked_on)
+      from public.pain_checkins pc where pc.patient_id = v_pid and pc.checked_on >= current_date - 182), '[]'::jsonb));
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Clinicians (admin app)
+-- ---------------------------------------------------------------------------
+
+-- Each patient who checked in recently: their latest pain, the one before, and how many check-ins. Logged.
+create or replace function public.recent_pain_checkins(p_days int default 14)
+returns table (patient_id uuid, patient_name text, file_no text, last_on date, last_pain int, previous_pain int, checkins int, last_note text)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  if not public.is_clinician() then
+    raise exception 'Not allowed: clinical information is for clinicians only';
+  end if;
+  perform public.log_access(null, 'view_checkins');
+  return query
+    select p.id, concat_ws(' ', coalesce(nullif(p.preferred_name, ''), p.first_name), p.last_name), p.file_no,
+           l.checked_on, l.pain::int,
+           (select pc.pain::int from public.pain_checkins pc where pc.patient_id = p.id and pc.checked_on < l.checked_on order by pc.checked_on desc limit 1),
+           (select count(*)::int from public.pain_checkins pc where pc.patient_id = p.id and pc.checked_on > current_date - greatest(p_days, 1)),
+           l.note
+    from public.patients p
+    join lateral (select * from public.pain_checkins pc where pc.patient_id = p.id order by pc.checked_on desc limit 1) l on true
+    where l.checked_on > current_date - greatest(p_days, 1) and not p.archived
+    order by l.pain desc, l.checked_on desc;
+end;
+$$;
+
+-- How many patients' latest check-in (in the last 3 days) is 7/10 or worse. A number only: nobody's record is opened.
+create or replace function public.high_pain_count()
+returns int language sql stable security definer set search_path = public as $$
+  select case when public.is_clinician() then (
+    select count(*)::int from (
+      select distinct on (pc.patient_id) pc.pain from public.pain_checkins pc
+      join public.patients p on p.id = pc.patient_id and not p.archived
+      where pc.checked_on > current_date - 3
+      order by pc.patient_id, pc.checked_on desc) x
+    where x.pain >= 7) else 0 end;
+$$;
+
+create or replace function public.patient_clinical_record(p_patient_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_result jsonb;
+begin
+  if not public.is_clinician() then
+    raise exception 'Not allowed: clinical information is for clinicians only';
+  end if;
+  if not exists (select 1 from public.patients where id = p_patient_id) then
+    raise exception 'Patient not found';
+  end if;
+  perform public.log_access(p_patient_id, 'view_clinical_record');
+
+  select jsonb_build_object(
+    'summary', (select to_jsonb(pc) from public.patient_clinical pc where pc.patient_id = p_patient_id),
+    'notes', coalesce((
+      select jsonb_agg(to_jsonb(n) || jsonb_build_object('author_name', s.display_name)
+                       order by n.created_at desc)
+      from public.clinical_notes n left join public.staff s on s.user_id = n.author
+      where n.patient_id = p_patient_id
+        and (n.signed_at is not null or n.author = auth.uid())   -- others' unsigned drafts stay private
+    ), '[]'::jsonb),
+    'plans', coalesce((
+      select jsonb_agg(to_jsonb(tp) || jsonb_build_object('sessions_done', (
+               select count(*) from public.encounters e
+               where e.patient_id = tp.patient_id
+                 and (e.seen_at at time zone 'Africa/Johannesburg')::date between tp.started_on and coalesce(tp.ended_on, 'infinity'::date)))
+             order by (tp.status = 'active') desc, tp.started_on desc, tp.created_at desc)
+      from public.treatment_plans tp where tp.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    'measures', coalesce((
+      select jsonb_agg(to_jsonb(m) order by m.measured_on, m.created_at)
+      from public.outcome_measures m where m.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    'programmes', coalesce((
+      select jsonb_agg(to_jsonb(hp) || jsonb_build_object('items', coalesce((
+               select jsonb_agg(to_jsonb(i) order by i.position) from public.home_programme_items i where i.programme_id = hp.id
+             ), '[]'::jsonb),
+             -- what the patient ticked off in KN Physio Go over the last six weeks
+             'sessions', coalesce((
+               select jsonb_agg(jsonb_build_object('done_on', es.done_on, 'feeling', es.feeling, 'note', es.note) order by es.done_on desc)
+               from public.exercise_sessions es where es.programme_id = hp.id and es.done_on >= current_date - 42
+             ), '[]'::jsonb))
+             order by (hp.status = 'active') desc, hp.created_at desc)
+      from public.home_programmes hp where hp.patient_id = p_patient_id
+    ), '[]'::jsonb),
+    -- pain the patient reported in KN Physio Go, last six months
+    'checkins', coalesce((
+      select jsonb_agg(jsonb_build_object('checked_on', pc.checked_on, 'pain', pc.pain, 'note', pc.note) order by pc.checked_on)
+      from public.pain_checkins pc where pc.patient_id = p_patient_id and pc.checked_on >= current_date - 182
+    ), '[]'::jsonb),
+    'letters', coalesce((
+      select jsonb_agg(to_jsonb(rl) order by rl.created_at desc)
+      from public.report_letters rl where rl.patient_id = p_patient_id
+    ), '[]'::jsonb)
+  ) into v_result;
+  return v_result;
+end;
+$$;
+
+create or replace function public.backup_restricted_data()
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare
+  v_clinical boolean := public.is_clinician();
+  v_result   jsonb;
+begin
+  if not public.is_admin() then
+    raise exception 'Not allowed: only an admin can make a backup';
+  end if;
+
+  select jsonb_build_object(
+    'includes_clinical', v_clinical,
+    'documents', coalesce((
+      select jsonb_agg(to_jsonb(d) order by d.uploaded_at)
+      from public.documents d
+      where v_clinical or not public.is_clinical_kind(d.kind)
+    ), '[]'::jsonb),
+    'patient_clinical', case when v_clinical then coalesce((select jsonb_agg(to_jsonb(c) order by c.patient_id) from public.patient_clinical c), '[]'::jsonb) end,
+    -- Signed notes only: unsigned drafts are private to their author
+    'clinical_notes', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(n) order by n.created_at) from public.clinical_notes n where n.signed_at is not null
+    ), '[]'::jsonb) end,
+    'treatment_plans', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(tp) order by tp.created_at) from public.treatment_plans tp
+    ), '[]'::jsonb) end,
+    'outcome_measures', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(m) order by m.measured_on, m.created_at) from public.outcome_measures m
+    ), '[]'::jsonb) end,
+    'home_programmes', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(hp) order by hp.created_at) from public.home_programmes hp
+    ), '[]'::jsonb) end,
+    'home_programme_items', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(i) order by i.programme_id, i.position) from public.home_programme_items i
+    ), '[]'::jsonb) end,
+    'report_letters', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(rl) order by rl.created_at) from public.report_letters rl
+    ), '[]'::jsonb) end,
+    'exercise_sessions', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(es) order by es.done_on, es.created_at) from public.exercise_sessions es
+    ), '[]'::jsonb) end,
+    'pain_checkins', case when v_clinical then coalesce((
+      select jsonb_agg(to_jsonb(pc) order by pc.checked_on, pc.patient_id) from public.pain_checkins pc
+    ), '[]'::jsonb) end
+  ) into v_result;
+
+  if v_clinical then
+    insert into public.access_log (patient_id, action, detail)
+    values (null, 'export_clinical', format('Backup with clinical records of %s patients',
+      (select count(distinct patient_id) from (
+         select patient_id from public.clinical_notes where signed_at is not null
+         union select patient_id from public.treatment_plans
+         union select patient_id from public.outcome_measures
+         union select patient_id from public.home_programmes
+         union select patient_id from public.report_letters
+         union select patient_id from public.pain_checkins) x)));
+  end if;
+  return v_result;
+end;
+$$;
+
+revoke execute on function public.go_pain_checkin(int, text) from public, anon;
+revoke execute on function public.go_progress() from public, anon;
+revoke execute on function public.recent_pain_checkins(int) from public, anon;
+revoke execute on function public.high_pain_count() from public, anon;
+grant execute on function public.go_pain_checkin(int, text) to authenticated;
+grant execute on function public.go_progress() to authenticated;
+grant execute on function public.recent_pain_checkins(int) to authenticated;
+grant execute on function public.high_pain_count() to authenticated;
+
+-- ======================================================================
+-- 0016_go_payments.sql
+-- ======================================================================
+-- KN Physio Administrative: KN Physio Go phase 4, invoices, what's owed, and proof of payment
+--   Patients see their issued (and voided) invoices in KN Physio Go: what each cost, what the medical aid paid or is
+--   still expected to pay, and what they owe. They see the practice's bank details, download an invoice as a PDF,
+--   and send proof of payment (a photo or PDF of the bank slip). Staff check the proof and record the payment, or
+--   reply that it wasn't received.
+--
+--   * payment_proofs: administrative (billing, not clinical): any staff member can read; nobody writes directly.
+--     Patients add one with go_add_payment_proof(), which registers the file's path; the app then uploads the file
+--     to that exact path in the private 'payment-proofs' bucket ({patient_id}/{proof_id}.jpg|pdf).
+--   * Staff: payment_proof_list(), accept_payment_proof() (records the payment in the same step) and
+--     decline_payment_proof() (a message the patient sees).
+--   * Patients: go_invoices(), go_invoice() (with lines, payments and claims; internal notes left out),
+--     go_bank_details().
+
+create table public.payment_proofs (
+  id           uuid primary key default gen_random_uuid(),
+  patient_id   uuid not null references public.patients (id),
+  invoice_id   uuid not null references public.invoices (id),
+  amount_cents bigint not null check (amount_cents > 0),
+  paid_on      date not null,
+  reference    text check (length(reference) <= 80),
+  note         text check (length(note) <= 300),
+  storage_path text not null unique,
+  file_type    text not null check (file_type in ('jpg', 'pdf')),
+  status       text not null default 'received' check (status in ('received', 'accepted', 'not_found')),
+  reply        text check (length(reply) <= 500),
+  payment_id   uuid references public.payments (id),
+  reviewed_by  uuid references auth.users (id),
+  reviewed_at  timestamptz,
+  created_by   uuid default auth.uid() references auth.users (id),
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  constraint accepted_has_payment check ((status = 'accepted') = (payment_id is not null))
+);
+create index payment_proofs_status_idx on public.payment_proofs (status, created_at);
+create index payment_proofs_invoice_idx on public.payment_proofs (invoice_id);
+create trigger audit after insert or update or delete on public.payment_proofs for each row execute function public.write_audit_log();
+create trigger set_updated_at before update on public.payment_proofs for each row execute function public.set_updated_at();
+alter table public.payment_proofs enable row level security;
+create policy staff_read on public.payment_proofs for select to authenticated using (public.is_staff());
+grant select on public.payment_proofs to authenticated;
+
+-- A payment recorded from a proof that is later removed (a mistake) puts the proof back in the waiting list
+create or replace function public.reopen_proof_on_payment_delete()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  update public.payment_proofs set status = 'received', payment_id = null, reviewed_by = null, reviewed_at = null
+  where payment_id = old.id;
+  return old;
+end;
+$$;
+create trigger reopen_proof before delete on public.payments for each row execute function public.reopen_proof_on_payment_delete();
+
+insert into storage.buckets (id, name, public) values ('payment-proofs', 'payment-proofs', false);
+
+-- A patient may upload only to the path registered for their own proof, and read only their own proofs
+create or replace function public.go_may_upload_proof(p_name text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.payment_proofs where storage_path = p_name and patient_id = public.my_patient_id());
+$$;
+
+create policy payment_proofs_patient_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'payment-proofs' and public.go_may_upload_proof(name));
+create policy payment_proofs_patient_read on storage.objects for select to authenticated
+  using (bucket_id = 'payment-proofs' and public.go_may_upload_proof(name));
+create policy payment_proofs_staff_read on storage.objects for select to authenticated
+  using (bucket_id = 'payment-proofs' and public.is_staff());
+-- No update or delete policies: proof of payment is a record and is kept
+
+-- ---------------------------------------------------------------------------
+-- Who owes what on an invoice (the same split as the admin app's accountSplit())
+-- ---------------------------------------------------------------------------
+
+create or replace function public.invoice_split(p_invoice_id uuid)
+returns table (paid_cents bigint, scheme_paid_cents bigint, patient_paid_cents bigint, scheme_expected_cents bigint, balance_cents bigint, patient_owes_cents bigint)
+language sql stable security definer set search_path = public as $$
+  with i as (select total_cents, status from public.invoices where id = p_invoice_id),
+  pay as (
+    select coalesce(sum(amount_cents), 0)::bigint as paid,
+           coalesce(sum(amount_cents) filter (where payer = 'medical_aid'), 0)::bigint as scheme,
+           coalesce(sum(amount_cents) filter (where payer = 'patient'), 0)::bigint as patient
+    from public.payments where invoice_id = p_invoice_id),
+  open_claims as (
+    select coalesce(sum(greatest(0, c.claimed_cents - coalesce((select sum(p.amount_cents) from public.payments p where p.claim_id = c.id), 0))), 0)::bigint as expected
+    from public.claims c where c.invoice_id = p_invoice_id and c.status = 'submitted')
+  select pay.paid, pay.scheme, pay.patient,
+         least(open_claims.expected, greatest(0, i.total_cents - pay.paid))::bigint,
+         case when i.status = 'void' then 0 else i.total_cents - pay.paid end::bigint,
+         case when i.status = 'void' then 0 else greatest(0, i.total_cents - pay.paid - open_claims.expected) end::bigint
+  from i, pay, open_claims;
+$$;
+revoke execute on function public.invoice_split(uuid) from public, anon, authenticated;   -- used inside the functions below
+
+-- ---------------------------------------------------------------------------
+-- Patients (KN Physio Go)
+-- ---------------------------------------------------------------------------
+
+-- Issued and voided invoices of the last two years (never drafts), newest first, with what's owed and any proofs sent
+create or replace function public.go_invoices()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'id', i.id, 'number', i.number, 'status', i.status, 'bill_to', i.bill_to, 'issue_date', i.issue_date, 'due_date', i.due_date,
+             'total_cents', i.total_cents, 'scheme_name', i.membership_snapshot ->> 'scheme_name', 'void_reason', i.void_reason,
+             'first_service', (select min(l.service_date) from public.invoice_lines l where l.invoice_id = i.id),
+             'description', (select string_agg(l.description, ', ' order by l.position) from public.invoice_lines l where l.invoice_id = i.id),
+             'proofs', coalesce((
+               select jsonb_agg(jsonb_build_object('id', pp.id, 'amount_cents', pp.amount_cents, 'paid_on', pp.paid_on, 'status', pp.status,
+                                                   'reply', pp.reply, 'created_at', pp.created_at) order by pp.created_at desc)
+               from public.payment_proofs pp where pp.invoice_id = i.id), '[]'::jsonb))
+           || (select to_jsonb(s) from public.invoice_split(i.id) s)
+           order by i.issue_date desc, i.seq desc)
+    from public.invoices i
+    where i.patient_id = v_pid and i.status <> 'draft' and i.issue_date >= current_date - 730), '[]'::jsonb);
+end;
+$$;
+
+-- One invoice in the shape the invoice PDF needs. Internal notes on payments and claims are left out.
+create or replace function public.go_invoice(p_invoice_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_pid uuid := public.my_patient_id();
+  v_inv public.invoices;
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  select * into v_inv from public.invoices where id = p_invoice_id and patient_id = v_pid and status <> 'draft';
+  if not found then
+    raise exception 'Invoice not found';
+  end if;
+  return to_jsonb(v_inv) || jsonb_build_object(
+    'invoice_lines', coalesce((select jsonb_agg(to_jsonb(l) order by l.position) from public.invoice_lines l where l.invoice_id = v_inv.id), '[]'::jsonb),
+    'payments', coalesce((select jsonb_agg(to_jsonb(p) - 'notes' - 'created_by' order by p.paid_on, p.created_at) from public.payments p where p.invoice_id = v_inv.id), '[]'::jsonb),
+    'claims', coalesce((select jsonb_agg(to_jsonb(c) - 'notes' - 'created_by' order by c.submitted_on) from public.claims c where c.invoice_id = v_inv.id), '[]'::jsonb),
+    'split', (select to_jsonb(s) from public.invoice_split(v_inv.id) s),
+    'proofs', coalesce((
+      select jsonb_agg(jsonb_build_object('id', pp.id, 'amount_cents', pp.amount_cents, 'paid_on', pp.paid_on, 'reference', pp.reference,
+                                          'status', pp.status, 'reply', pp.reply, 'created_at', pp.created_at) order by pp.created_at desc)
+      from public.payment_proofs pp where pp.invoice_id = v_inv.id), '[]'::jsonb));
+end;
+$$;
+
+-- The practice's current bank details, for paying
+create or replace function public.go_bank_details()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if public.my_patient_id() is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  return (select jsonb_build_object('practice_name', s.practice_name, 'bank_name', s.bank_name, 'account_name', s.account_name,
+                                    'account_no', s.account_no, 'branch_code', s.branch_code, 'account_type', s.account_type)
+          from public.practice_settings s where s.id = 1);
+end;
+$$;
+
+-- Register proof of payment and get the path to upload the file to
+create or replace function public.go_add_payment_proof(p_invoice_id uuid, p_amount_cents bigint, p_paid_on date, p_reference text,
+                                                       p_note text, p_file_type text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_pid   uuid := public.my_patient_id();
+  v_today date := (now() at time zone 'Africa/Johannesburg')::date;
+  v_id    uuid := gen_random_uuid();
+  v_path  text;
+begin
+  if v_pid is null then
+    raise exception 'This login isn''t linked to a patient. Contact the practice.';
+  end if;
+  if not exists (select 1 from public.invoices where id = p_invoice_id and patient_id = v_pid and status = 'issued') then
+    raise exception 'Proof of payment can only be sent for one of your open invoices';
+  end if;
+  if p_amount_cents is null or p_amount_cents <= 0 then
+    raise exception 'Enter the amount you paid';
+  end if;
+  if p_paid_on is null or p_paid_on > v_today or p_paid_on < v_today - 365 then
+    raise exception 'Enter the date you paid (not in the future)';
+  end if;
+  if coalesce(p_file_type, '') not in ('jpg', 'pdf') then
+    raise exception 'Send a photo or a PDF of the proof of payment';
+  end if;
+  if (select count(*) from public.payment_proofs where invoice_id = p_invoice_id and status = 'received') >= 3 then
+    raise exception 'You''ve already sent proof for this invoice. We''ll check it and update the invoice.';
+  end if;
+  v_path := v_pid::text || '/' || v_id::text || '.' || p_file_type;
+  insert into public.payment_proofs (id, patient_id, invoice_id, amount_cents, paid_on, reference, note, storage_path, file_type)
+  values (v_id, v_pid, p_invoice_id, p_amount_cents, p_paid_on, nullif(btrim(coalesce(p_reference, '')), ''), nullif(btrim(coalesce(p_note, '')), ''),
+          v_path, p_file_type);
+  return v_path;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Staff (admin app)
+-- ---------------------------------------------------------------------------
+
+create or replace function public.payment_proof_list(p_open_only boolean default true)
+returns table (id uuid, patient_id uuid, patient_name text, file_no text, patient_phone text, invoice_id uuid, invoice_number text,
+               invoice_total_cents bigint, patient_owes_cents bigint, amount_cents bigint, paid_on date, reference text, note text,
+               storage_path text, file_type text, status text, reply text, payment_id uuid, created_at timestamptz,
+               reviewed_at timestamptz, reviewed_by_name text)
+language sql stable security definer set search_path = public as $$
+  select pp.id, p.id, concat_ws(' ', coalesce(nullif(p.preferred_name, ''), p.first_name), p.last_name), p.file_no, p.phone,
+         i.id, i.number, i.total_cents, (select s.patient_owes_cents from public.invoice_split(i.id) s),
+         pp.amount_cents, pp.paid_on, pp.reference, pp.note, pp.storage_path, pp.file_type, pp.status, pp.reply, pp.payment_id,
+         pp.created_at, pp.reviewed_at, (select st.display_name from public.staff st where st.user_id = pp.reviewed_by)
+  from public.payment_proofs pp
+  join public.patients p on p.id = pp.patient_id
+  join public.invoices i on i.id = pp.invoice_id
+  where public.is_staff() and (pp.status = 'received' or (not p_open_only and pp.created_at >= now() - interval '180 days'))
+  order by (pp.status = 'received') desc, case when pp.status = 'received' then pp.created_at end, pp.created_at desc;
+$$;
+
+-- The money is in the bank: record the payment against the invoice and mark the proof accepted, in one step
+create or replace function public.accept_payment_proof(p_proof_id uuid, p_amount_cents bigint, p_paid_on date,
+                                                       p_method public.payment_method default 'eft')
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_proof public.payment_proofs;
+  v_pay   uuid;
+begin
+  if not public.is_staff() then
+    raise exception 'Not allowed';
+  end if;
+  select * into v_proof from public.payment_proofs where id = p_proof_id for update;
+  if not found then
+    raise exception 'Proof of payment not found';
+  end if;
+  if v_proof.status <> 'received' then
+    raise exception 'This proof of payment has already been dealt with';
+  end if;
+  if p_amount_cents is null or p_amount_cents <= 0 then
+    raise exception 'Enter the amount received';
+  end if;
+  insert into public.payments (invoice_id, payer, paid_on, amount_cents, method, reference, notes)
+  values (v_proof.invoice_id, 'patient', coalesce(p_paid_on, v_proof.paid_on), p_amount_cents, coalesce(p_method, 'eft'),
+          coalesce(v_proof.reference, 'Proof of payment (KN Physio Go)'), 'From proof of payment sent in KN Physio Go')
+  returning id into v_pay;
+  update public.payment_proofs set status = 'accepted', payment_id = v_pay, reviewed_by = auth.uid(), reviewed_at = now()
+  where id = p_proof_id;
+  return v_pay;
+end;
+$$;
+
+create or replace function public.decline_payment_proof(p_proof_id uuid, p_reply text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_staff() then
+    raise exception 'Not allowed';
+  end if;
+  if btrim(coalesce(p_reply, '')) = '' then
+    raise exception 'Write a short message for the patient: they''ll see it in the app';
+  end if;
+  update public.payment_proofs set status = 'not_found', reply = btrim(p_reply), reviewed_by = auth.uid(), reviewed_at = now()
+  where id = p_proof_id and status = 'received';
+  if not found then
+    raise exception 'This proof of payment has already been dealt with';
+  end if;
+end;
+$$;
+
+revoke execute on function public.go_may_upload_proof(text) from public, anon;
+revoke execute on function public.go_invoices() from public, anon;
+revoke execute on function public.go_invoice(uuid) from public, anon;
+revoke execute on function public.go_bank_details() from public, anon;
+revoke execute on function public.go_add_payment_proof(uuid, bigint, date, text, text, text) from public, anon;
+revoke execute on function public.payment_proof_list(boolean) from public, anon;
+revoke execute on function public.accept_payment_proof(uuid, bigint, date, public.payment_method) from public, anon;
+revoke execute on function public.decline_payment_proof(uuid, text) from public, anon;
+grant execute on function public.go_may_upload_proof(text) to authenticated;
+grant execute on function public.go_invoices() to authenticated;
+grant execute on function public.go_invoice(uuid) to authenticated;
+grant execute on function public.go_bank_details() to authenticated;
+grant execute on function public.go_add_payment_proof(uuid, bigint, date, text, text, text) to authenticated;
+grant execute on function public.payment_proof_list(boolean) to authenticated;
+grant execute on function public.accept_payment_proof(uuid, bigint, date, public.payment_method) to authenticated;
+grant execute on function public.decline_payment_proof(uuid, text) to authenticated;
+
 commit;

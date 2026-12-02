@@ -151,6 +151,26 @@ export interface ClinicalRecord {
   measures: OutcomeMeasure[];
   programmes: HomeProgramme[];
   letters: ReportLetter[];
+  /** Pain the patient reported in KN Physio Go, last six months, oldest first (migration 0015) */
+  checkins?: PainCheckin[];
+}
+
+export interface PainCheckin {
+  checked_on: string;
+  pain: number;
+  note: string | null;
+}
+
+/** A patient's latest pain check-in (recent_pain_checkins()) */
+export interface RecentPain {
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  last_on: string;
+  last_pain: number;
+  previous_pain: number | null;
+  checkins: number;
+  last_note: string | null;
 }
 
 export interface AccessLogEntry {
@@ -303,8 +323,35 @@ export interface Appointment {
   source: import('./diary').BookingSource;
   encounter_id: string | null;
   notes: string | null;
+  /** Where a home visit happens when it isn't the patient's usual address (migration 0013) */
+  visit_address?: string | null;
   created_at: string;
   patients?: Pick<Patient, 'first_name' | 'last_name' | 'preferred_name' | 'file_no' | 'phone'> | null;
+}
+
+export type PreferredTime = 'morning' | 'afternoon' | 'late' | 'any';
+export type VisitRequestStatus = 'waiting' | 'booked' | 'declined' | 'withdrawn';
+
+/** A home visit asked for in KN Physio Go (visit_request_list()) */
+export interface VisitRequest {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  patient_phone: string | null;
+  patient_address: string | null;
+  preferred_date: string;
+  preferred_time: PreferredTime;
+  address: string;
+  reason: string;
+  phone: string | null;
+  status: VisitRequestStatus;
+  reply: string | null;
+  appointment_id: string | null;
+  starts_at: string | null;
+  created_at: string;
+  decided_at: string | null;
+  decided_by_name: string | null;
 }
 
 export type PlanStatus = 'active' | 'completed' | 'discharged';
@@ -394,6 +441,31 @@ export interface HomeProgramme {
   created_at: string;
   updated_at: string;
   items: (ProgrammeItem & { id: string; position: number })[];
+  /** Days the patient ticked off in KN Physio Go, last six weeks, newest first (migration 0014) */
+  sessions?: ExerciseSession[];
+}
+
+export type SessionFeeling = 'easy' | 'ok' | 'hard';
+export interface ExerciseSession {
+  done_on: string;
+  feeling: SessionFeeling;
+  note: string | null;
+}
+
+/** One active programme and how often it was done (programme_adherence()) */
+export interface ProgrammeAdherence {
+  programme_id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  title: string;
+  started: string;
+  uses_go: boolean;
+  last_seen_at: string | null;
+  done_7: number;
+  done_28: number;
+  last_done: string | null;
+  hard_7: number;
 }
 
 export interface Referrer {
@@ -451,4 +523,31 @@ export interface ReportLetter {
   author: string;
   created_at: string;
   last_sent_at: string | null;
+}
+
+export type ProofStatus = 'received' | 'accepted' | 'not_found';
+
+/** Proof of payment a patient sent in KN Physio Go (payment_proof_list(), migration 0016) */
+export interface PaymentProof {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  patient_phone: string | null;
+  invoice_id: string;
+  invoice_number: string;
+  invoice_total_cents: number;
+  patient_owes_cents: number;
+  amount_cents: number;
+  paid_on: string;
+  reference: string | null;
+  note: string | null;
+  storage_path: string;
+  file_type: 'jpg' | 'pdf';
+  status: ProofStatus;
+  reply: string | null;
+  payment_id: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  reviewed_by_name: string | null;
 }

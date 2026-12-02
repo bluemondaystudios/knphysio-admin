@@ -9,10 +9,36 @@ import { doseText, programmeFileName, programmeShareText } from '../../lib/exerc
 import { programmePdfFile } from '../../lib/pdf/programmePdf';
 import { downloadFile, shareOrDownload } from '../../lib/sharePdf';
 import { whatsAppLink } from '../../lib/whatsapp';
-import type { HomeProgramme, Patient } from '../../lib/types';
+import type { ExerciseSession, HomeProgramme, Patient } from '../../lib/types';
+import { FEELING_LABEL, adherenceText, doneIn, lastDays } from '../../lib/adherence';
 import { EmptyState } from '../../ui/EmptyState';
 import { Icon } from '../../ui/Icon';
 import { logoDataUrl } from '../../lib/logo';
+
+/** What the patient ticked off in KN Physio Go: the last 14 days as dots, a summary, and their recent comments. */
+export function SessionStrip({ sessions }: { sessions: ExerciseSession[] }) {
+  const byDay = new Map(sessions.map((s) => [s.done_on, s]));
+  const days = lastDays(14);
+  const hard = sessions.filter((s) => days.slice(-7).includes(s.done_on) && s.feeling === 'hard').length;
+  const comments = sessions.filter((s) => s.note).slice(0, 3);
+  return (
+    <div className="session-block">
+      <p className="small"><strong>In KN Physio Go:</strong> {adherenceText({ done7: doneIn(sessions, 7), lastDone: sessions[0]?.done_on ?? null, hard7: hard })}</p>
+      <ol className="session-strip" aria-label="Last 14 days">
+        {days.map((d) => {
+          const s = byDay.get(d);
+          return <li key={d} className={s ? `is-done feel-${s.feeling}` : ''} title={`${formatDate(d)}: ${s ? `done, felt ${FEELING_LABEL[s.feeling].toLowerCase()}` : 'not ticked'}`} />;
+        })}
+      </ol>
+      <p className="muted small">Last 14 days, today on the right. Gold: felt easy. Amber: felt hard.</p>
+      {comments.length ? (
+        <ul className="plain-list small session-notes">
+          {comments.map((s) => <li key={s.done_on}><span className="muted">{formatDate(s.done_on)} ({FEELING_LABEL[s.feeling].toLowerCase()}):</span> “{s.note}”</li>)}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
 
 function ProgrammeCard({ programme, patient }: { programme: HomeProgramme; patient: Patient }) {
   const online = useOnline();
@@ -73,6 +99,7 @@ function ProgrammeCard({ programme, patient }: { programme: HomeProgramme; patie
           <li key={i.id}><strong>{i.name}</strong>{doseText(i) ? <span className="muted small"> · {doseText(i)}</span> : null}</li>
         ))}
       </ol>
+      {active ? <SessionStrip sessions={programme.sessions ?? []} /> : null}
       <div className="note-actions">
         <button type="button" className="btn btn-primary btn-sm" disabled={!online || busy} onClick={() => void send('share')}><Icon name="chat" size={20} /> Send to patient</button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={!online || busy} onClick={() => void send('download')}><Icon name="download" size={20} /> PDF</button>

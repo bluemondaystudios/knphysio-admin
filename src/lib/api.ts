@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { LetterKind, LetterTextKey, Referrer, ReportLetter } from './types';
+import type { EncounterKind, LetterKind, LetterTextKey, PaymentMethod, PaymentProof, ProgrammeAdherence, RecentPain, Referrer, ReportLetter, VisitRequest } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -1163,5 +1163,155 @@ export function useCheckIn() {
       void qc.invalidateQueries({ queryKey: ['appointments'] });
       void qc.invalidateQueries({ queryKey: ['encounters'] });
     },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Home visits asked for in KN Physio Go (migration 0013)
+// ---------------------------------------------------------------------------
+
+/** Waiting requests (oldest preferred day first); with `all`, also those answered in the last six months. */
+export function useVisitRequests(all = false) {
+  return useQuery({
+    queryKey: ['visit-requests', all],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('visit_request_list', { p_waiting_only: !all });
+      if (error) throw error;
+      return data as VisitRequest[];
+    },
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+export interface BookRequestInput {
+  requestId: string;
+  startsAt: string;
+  durationMinutes: number;
+  clinicianId: string | null;
+  kind: EncounterKind;
+  reason: string | null;
+  notes: string | null;
+  reply: string | null;
+}
+
+/** Books the request into the diary in one step; returns the new appointment's id. */
+export function useBookVisitRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: BookRequestInput) => {
+      const { data, error } = await requireSupabase().rpc('book_visit_request', {
+        p_request_id: v.requestId, p_starts_at: v.startsAt, p_duration_minutes: v.durationMinutes, p_clinician_id: v.clinicianId,
+        p_kind: v.kind, p_reason: v.reason, p_notes: v.notes, p_reply: v.reply,
+      });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['visit-requests'] });
+      void qc.invalidateQueries({ queryKey: ['appointments'] });
+    },
+  });
+}
+
+export function useDeclineVisitRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, reply }: { requestId: string; reply: string }) => {
+      const { error } = await requireSupabase().rpc('decline_visit_request', { p_request_id: requestId, p_reply: reply });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['visit-requests'] }),
+  });
+}
+
+/** Active programmes and how often each was ticked off in KN Physio Go (clinicians; every load is logged). */
+export function useProgrammeAdherence() {
+  return useQuery({
+    queryKey: ['programme-adherence'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('programme_adherence');
+      if (error) throw error;
+      return data as ProgrammeAdherence[];
+    },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Each patient's latest pain check-in from KN Physio Go (clinicians; every load is logged). */
+export function useRecentPain(days = 14) {
+  return useQuery({
+    queryKey: ['recent-pain', days],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('recent_pain_checkins', { p_days: days });
+      if (error) throw error;
+      return data as RecentPain[];
+    },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** How many patients reported 7/10 or worse in the last 3 days: a number only (nothing logged, no names). */
+export function useHighPainCount(enabled: boolean) {
+  return useQuery({
+    queryKey: ['high-pain-count'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('high_pain_count');
+      if (error) throw error;
+      return (data as number) ?? 0;
+    },
+    refetchInterval: 10 * 60_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Proof of payment sent in KN Physio Go (migration 0016)
+// ---------------------------------------------------------------------------
+
+export function usePaymentProofs(all = false) {
+  return useQuery({
+    queryKey: ['payment-proofs', all],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('payment_proof_list', { p_open_only: !all });
+      if (error) throw error;
+      return (data as PaymentProof[]).map((p) => ({ ...p, amount_cents: Number(p.amount_cents), invoice_total_cents: Number(p.invoice_total_cents), patient_owes_cents: Number(p.patient_owes_cents) }));
+    },
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/** A short-lived link to the proof (photo or PDF) in the private bucket. */
+export async function proofUrl(path: string): Promise<string> {
+  const { data, error } = await requireSupabase().storage.from('payment-proofs').createSignedUrl(path, 300);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+export function useAcceptProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { proofId: string; amountCents: number; paidOn: string; method: PaymentMethod }) => {
+      const { data, error } = await requireSupabase().rpc('accept_payment_proof', { p_proof_id: v.proofId, p_amount_cents: v.amountCents, p_paid_on: v.paidOn, p_method: v.method });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['payment-proofs'] });
+      void qc.invalidateQueries({ queryKey: ['invoices'] });
+      void qc.invalidateQueries({ queryKey: ['invoice'] });
+    },
+  });
+}
+
+export function useDeclineProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { proofId: string; reply: string }) => {
+      const { error } = await requireSupabase().rpc('decline_payment_proof', { p_proof_id: v.proofId, p_reply: v.reply });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['payment-proofs'] }),
   });
 }

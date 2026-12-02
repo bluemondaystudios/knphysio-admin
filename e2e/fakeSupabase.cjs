@@ -37,6 +37,10 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     exercises: [],
     referrers: [],
     patient_accounts: [],
+    visit_requests: [],
+    exercise_sessions: [],
+    pain_checkins: [],
+    payment_proofs: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -256,6 +260,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         home_programmes: clin ? db.home_programmes : null,
         home_programme_items: clin ? db.home_programme_items : null,
         report_letters: clin ? db.report_letters : null,
+        exercise_sessions: clin ? db.exercise_sessions : null,
+        pain_checkins: clin ? db.pain_checkins : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -303,9 +309,11 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         .sort((a, b) => (a.measured_on + a.created_at < b.measured_on + b.created_at ? -1 : 1));
       const programmes = db.home_programmes.filter((hp) => hp.patient_id === p_patient_id)
         .sort((a, b) => (a.status === 'active') !== (b.status === 'active') ? (a.status === 'active' ? -1 : 1) : (a.created_at < b.created_at ? 1 : -1))
-        .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position) }));
+        .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position),
+          sessions: db.exercise_sessions.filter((x) => x.programme_id === hp.id).sort((a, b) => b.done_on.localeCompare(a.done_on)).map(({ done_on, feeling, note }) => ({ done_on, feeling, note })) }));
       const letters = db.report_letters.filter((l) => l.patient_id === p_patient_id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters };
+      const checkins = db.pain_checkins.filter((c) => c.patient_id === p_patient_id).sort((a, b) => a.checked_on.localeCompare(b.checked_on)).map(({ checked_on, pain, note }) => ({ checked_on, pain, note }));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters, checkins };
     },
     save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on, p_referrer_id }) => {
       clinicianOnly();
@@ -441,6 +449,95 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       const row = { user_id: uid, patient_id: p_patient_id, login: String(p_login).trim(), login_email: email, must_change_password: true, active: true, created_at: now(), last_seen_at: null };
       db.patient_accounts.push(row);
       return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
+    },
+    payment_proof_list: ({ p_open_only }) => db.payment_proofs.filter((x) => x.status === 'received' || !p_open_only).map((x) => {
+      const p = db.patients.find((y) => y.id === x.patient_id) ?? {};
+      const inv = db.invoices.find((y) => y.id === x.invoice_id) ?? {};
+      const paid = db.payments.filter((y) => y.invoice_id === inv.id).reduce((t, y) => t + Number(y.amount_cents), 0);
+      return { ...x, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null, patient_phone: p.phone ?? null,
+        invoice_number: inv.number, invoice_total_cents: inv.total_cents, patient_owes_cents: Math.max(0, inv.total_cents - paid),
+        reviewed_by_name: db.staff.find((st) => st.user_id === x.reviewed_by)?.display_name ?? null };
+    }).sort((a, b) => (a.status === 'received' ? 0 : 1) - (b.status === 'received' ? 0 : 1) || a.created_at.localeCompare(b.created_at)),
+    accept_payment_proof: ({ p_proof_id, p_amount_cents, p_paid_on, p_method }) => {
+      const x = db.payment_proofs.find((y) => y.id === p_proof_id);
+      if (!x || x.status !== 'received') throw new DbError('This proof of payment has already been dealt with');
+      const pay = { id: uuid(), invoice_id: x.invoice_id, payer: 'patient', claim_id: null, paid_on: p_paid_on, amount_cents: p_amount_cents, method: p_method ?? 'eft',
+        reference: x.reference ?? 'Proof of payment (KN Physio Go)', notes: 'From proof of payment sent in KN Physio Go', created_at: now() };
+      db.payments.push(pay);
+      Object.assign(x, { status: 'accepted', payment_id: pay.id, reviewed_by: me.id, reviewed_at: now() });
+      return pay.id;
+    },
+    decline_payment_proof: ({ p_proof_id, p_reply }) => {
+      if (!(p_reply || '').trim()) throw new DbError("Write a short message for the patient: they'll see it in the app");
+      const x = db.payment_proofs.find((y) => y.id === p_proof_id && y.status === 'received');
+      if (!x) throw new DbError('This proof of payment has already been dealt with');
+      Object.assign(x, { status: 'not_found', reply: p_reply.trim(), reviewed_by: me.id, reviewed_at: now() });
+      return null;
+    },
+    recent_pain_checkins: ({ p_days }) => {
+      clinicianOnly();
+      log(null, 'view_checkins');
+      const since = (() => { const d = new Date(); d.setDate(d.getDate() - (p_days ?? 14)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+      return db.patients.map((p) => {
+        const cs = db.pain_checkins.filter((c) => c.patient_id === p.id).sort((a, b) => b.checked_on.localeCompare(a.checked_on));
+        if (!cs.length || cs[0].checked_on <= since) return null;
+        return { patient_id: p.id, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no, last_on: cs[0].checked_on, last_pain: cs[0].pain,
+          previous_pain: cs[1]?.pain ?? null, checkins: cs.filter((c) => c.checked_on > since).length, last_note: cs[0].note };
+      }).filter(Boolean).sort((a, b) => b.last_pain - a.last_pain);
+    },
+    high_pain_count: () => {
+      if (me.role !== 'clinician') return 0;
+      const since = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+      return db.patients.filter((p) => {
+        const last = db.pain_checkins.filter((c) => c.patient_id === p.id).sort((a, b) => b.checked_on.localeCompare(a.checked_on))[0];
+        return last && last.checked_on > since && last.pain >= 7;
+      }).length;
+    },
+    programme_adherence: () => {
+      clinicianOnly();
+      log(null, 'view_adherence');
+      const day = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+      return db.home_programmes.filter((hp) => hp.status === 'active').map((hp) => {
+        const p = db.patients.find((x) => x.id === hp.patient_id) ?? {};
+        const acc = db.patient_accounts.find((a) => a.patient_id === p.id);
+        const ss = db.exercise_sessions.filter((x) => x.programme_id === hp.id);
+        const within = (n) => ss.filter((x) => x.done_on > day(n));
+        return { programme_id: hp.id, patient_id: p.id, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null,
+          title: hp.title, started: hp.created_at, uses_go: !!(acc && acc.active), last_seen_at: acc?.last_seen_at ?? null,
+          done_7: within(7).length, done_28: within(28).length, last_done: ss.map((x) => x.done_on).sort().pop() ?? null,
+          hard_7: within(7).filter((x) => x.feeling === 'hard').length };
+      }).sort((a, b) => Number(b.uses_go) - Number(a.uses_go) || a.done_7 - b.done_7);
+    },
+    visit_request_list: ({ p_waiting_only }) => db.visit_requests
+      .filter((r) => r.status === 'waiting' || !p_waiting_only)
+      .map((r) => {
+        const p = db.patients.find((x) => x.id === r.patient_id) ?? {};
+        const a = db.appointments.find((x) => x.id === r.appointment_id);
+        const by = db.staff.find((x) => x.user_id === r.decided_by);
+        return { ...r, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null, patient_phone: p.phone ?? null,
+          patient_address: p.address ?? null, starts_at: a?.starts_at ?? null, decided_by_name: by?.display_name ?? null };
+      })
+      .sort((x, y) => (x.status === 'waiting' ? 0 : 1) - (y.status === 'waiting' ? 0 : 1)
+        || (x.status === 'waiting' ? x.preferred_date.localeCompare(y.preferred_date) : y.created_at.localeCompare(x.created_at))),
+    book_visit_request: ({ p_request_id, p_starts_at, p_duration_minutes, p_clinician_id, p_kind, p_reason, p_notes, p_reply }) => {
+      const r = db.visit_requests.find((x) => x.id === p_request_id);
+      if (!r) throw new DbError('Request not found');
+      if (r.status !== 'waiting') throw new DbError(`This request is already ${r.status}`);
+      const p = db.patients.find((x) => x.id === r.patient_id);
+      const same = (r.address || '').trim().toLowerCase() === (p?.address || '').trim().toLowerCase();
+      const a = { id: uuid(), patient_id: r.patient_id, caller_name: null, caller_phone: null, starts_at: p_starts_at, duration_minutes: p_duration_minutes ?? 60,
+        kind: p_kind ?? 'home_visit', reason: (p_reason || '').trim() || r.reason, clinician_id: p_clinician_id ?? null, status: 'booked', source: 'app',
+        encounter_id: null, notes: (p_notes || '').trim() || null, visit_address: same ? null : r.address, created_at: now(), updated_at: now() };
+      db.appointments.push(a);
+      Object.assign(r, { status: 'booked', appointment_id: a.id, reply: (p_reply || '').trim() || null, decided_by: me.id, decided_at: now(), updated_at: now() });
+      return a.id;
+    },
+    decline_visit_request: ({ p_request_id, p_reply }) => {
+      if (!(p_reply || '').trim()) throw new DbError("Write a short message for the patient: they'll see it in the app");
+      const r = db.visit_requests.find((x) => x.id === p_request_id && x.status === 'waiting');
+      if (!r) throw new DbError('This request has already been answered or withdrawn');
+      Object.assign(r, { status: 'declined', reply: p_reply.trim(), decided_by: me.id, decided_at: now(), updated_at: now() });
+      return null;
     },
     set_patient_account_active: ({ p_patient_id, p_active }) => {
       if (!me.is_admin) throw new DbError("Not allowed: only an admin can change a patient's access");
@@ -686,7 +783,30 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   const setUser = (who) => { me = people[who]; verified = false; };
   /** A login created in Supabase (Authentication → Users) that isn't staff */
   const addLogin = (email) => { logins[email.toLowerCase()] = uuid(); };
-  return { handle, db, storage, setUser, addLogin };
+  /** A patient asks for a home visit in KN Physio Go (go_request_visit()) */
+  const addVisitRequest = (r) => {
+    const row = { id: uuid(), preferred_time: 'any', phone: null, status: 'waiting', appointment_id: null, reply: null, decided_by: null, decided_at: null,
+      created_at: now(), updated_at: now(), ...r };
+    db.visit_requests.push(row);
+    return row;
+  };
+  /** The patient ticks off a day in KN Physio Go (go_log_session()) */
+  const addSession = (programme_id, done_on, feeling = 'ok', note = null) => {
+    const hp = db.home_programmes.find((x) => x.id === programme_id);
+    db.exercise_sessions.push({ id: uuid(), programme_id, patient_id: hp.patient_id, done_on, feeling, note, created_at: now() });
+  };
+  /** The patient checks in with their pain in KN Physio Go (go_pain_checkin()) */
+  const addCheckin = (patient_id, checked_on, pain, note = null) => { db.pain_checkins.push({ id: uuid(), patient_id, checked_on, pain, note, created_at: now() }); };
+  /** A patient sends proof of payment in KN Physio Go (go_add_payment_proof() + the upload) */
+  const addProof = (r) => {
+    const id = uuid();
+    const row = { id, reference: null, note: null, file_type: 'jpg', status: 'received', reply: null, payment_id: null, reviewed_by: null, reviewed_at: null,
+      created_at: now(), storage_path: `${r.patient_id}/${id}.jpg`, ...r };
+    db.payment_proofs.push(row);
+    storage.set(`payment-proofs/${row.storage_path}`, { bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#eee"/><text x="20" y="100">FNB: Payment successful</text></svg>'), contentType: 'image/svg+xml' });
+    return row;
+  };
+  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession, addCheckin, addProof };
 }
 
 module.exports = { createFakeSupabase };

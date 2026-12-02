@@ -609,6 +609,203 @@ select set_patient_account_active('a0000000-0000-0000-0000-000000000001', true);
 select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
 select pg_temp.ok((go_me() ->> 'file_no') is not null, 'access restored');
 
+-- ===== KN Physio Go: asking for a home visit =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select active from link_patient_account('a0000000-0000-0000-0000-000000000002', 'thandi@example.com')), 'a second patient gets a login');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+create temp table go_days as select
+  (select d::date from generate_series(current_date + 2, current_date + 9, interval '1 day') d where extract(isodow from d) = 3 limit 1) as wed,
+  (select d::date from generate_series(current_date + 2, current_date + 9, interval '1 day') d where extract(isodow from d) = 7 limit 1) as sun;
+grant select on go_days to authenticated;
+select pg_temp.expect_error($q$ select go_request_visit((select sun from go_days), 'morning', '1 Main Rd', 'Back pain') $q$, 'Monday to Saturday');
+select pg_temp.expect_error($q$ select go_request_visit(current_date - 3, 'morning', '1 Main Rd', 'Back pain') $q$, 'from today');
+select pg_temp.expect_error($q$ select go_request_visit(current_date + 120, 'morning', '1 Main Rd', 'Back pain') $q$, 'three months');
+select pg_temp.expect_error($q$ select go_request_visit((select wed from go_days), 'morning', '  ', 'Back pain') $q$, 'address');
+select pg_temp.expect_error($q$ select go_request_visit((select wed from go_days), 'midnight', '1 Main Rd', 'Back pain') $q$, 'time of day');
+select pg_temp.ok(go_request_visit((select wed from go_days), 'morning', '12 Jacaranda St, Parkrand', 'Lower back pain after lifting') is not null, 'a patient asks for a home visit');
+select go_request_visit((select wed from go_days), 'any', '12 Jacaranda St, Parkrand', 'Knee');
+select pg_temp.expect_error($q$ select go_request_visit((select wed from go_days), 'any', 'x', 'y') $q$, 'two requests waiting');
+select pg_temp.ok((select count(*) from go_requests() where status = 'waiting') = 2, 'the patient sees their waiting requests');
+select pg_temp.ok((select count(*) from visit_requests) = 0, 'a patient can''t read the requests table');
+select pg_temp.expect_error($q$ insert into visit_requests (patient_id, preferred_date, address, reason) values ('a0000000-0000-0000-0000-000000000001', current_date + 3, 'x', 'y') $q$, 'permission denied');
+select go_withdraw_request((select id from go_requests() where reason = 'Knee'));
+select pg_temp.ok((select status from go_requests() where reason = 'Knee') = 'withdrawn', 'a patient withdraws a waiting request');
+select pg_temp.expect_error($q$ select go_withdraw_request((select id from go_requests() where reason = 'Knee')) $q$, 'already been answered');
+select pg_temp.expect_error($q$ select book_visit_request((select id from go_requests() where status = 'waiting'), now() + interval '3 days', 60, null) $q$, 'Not allowed');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select pg_temp.ok(go_request_visit((select wed from go_days), 'afternoon', '4 Oak Ave, Boksburg', 'Neck stiffness') is not null, 'another patient asks too');
+select pg_temp.ok((select count(*) from go_requests()) = 1, 'each patient sees only their own requests');
+select pg_temp.expect_error($q$ select go_withdraw_request((select id from visit_request_list() limit 1)) $q$, 'already been answered');
+
+-- Staff answer the requests
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from visit_request_list()) = 2 and (select count(*) from visit_request_list(false)) = 3, 'staff see waiting requests, and the answered ones on request');
+select pg_temp.ok((select count(*) from visit_requests) = 3, 'staff can read the requests table');
+select pg_temp.expect_error($q$ update visit_requests set status = 'declined' where true $q$, 'permission denied');
+select pg_temp.expect_error($q$ select book_visit_request((select id from visit_request_list() where reason like 'Lower back%'), now() + interval '3 days', 60, '00000000-0000-0000-0000-00000000000c') $q$, 'Choose a clinician');
+create temp table go_booked as select book_visit_request((select id from visit_request_list() where reason like 'Lower back%'),
+  date_trunc('hour', now()) + interval '3 days', 60, '00000000-0000-0000-0000-00000000000d', p_reply => 'See you then') as id;
+select pg_temp.ok((select a.source = 'app' and a.kind = 'home_visit' and a.visit_address = '12 Jacaranda St, Parkrand' and a.reason = 'Lower back pain after lifting'
+                   and a.patient_id = 'a0000000-0000-0000-0000-000000000001' from appointments a join go_booked b on a.id = b.id),
+                  'booking a request puts the home visit in the diary, at the address asked for');
+select pg_temp.expect_error($q$ select book_visit_request((select id from visit_request_list(false) where reason like 'Lower back%'), now(), 60, null) $q$, 'already booked');
+select pg_temp.expect_error($q$ select decline_visit_request((select id from visit_request_list() where reason like 'Neck%'), ' ') $q$, 'short message');
+select decline_visit_request((select id from visit_request_list() where reason like 'Neck%'), 'Kabelo is away that week. Please choose a day after the 20th.');
+select pg_temp.ok((select count(*) from visit_request_list()) = 0, 'answered requests leave the waiting list');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select status = 'booked' and starts_at is not null and clinician_name = 'Dr Test' and reply = 'See you then' from go_requests() where reason like 'Lower back%'),
+                  'the patient sees their request booked, with the time');
+select pg_temp.ok(exists (select 1 from go_visits() where address = '12 Jacaranda St, Parkrand'), 'the visit shows the address asked for');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select pg_temp.ok((select status = 'declined' and reply like 'Kabelo is away%' from go_requests()), 'the patient sees why a request was declined');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.ok(not exists (select 1 from visit_request_list(false)) and (select count(*) from visit_requests) = 0, 'a stranger sees no requests');
+select pg_temp.expect_error($q$ select decline_visit_request(null, 'x') $q$, 'Not allowed');
+
+-- ===== KN Physio Go: home exercises =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+create temp table go_progs as
+  select (select id from save_programme(null, 'a0000000-0000-0000-0000-000000000001', null, 'Back programme', 'Every morning, gently',
+            '[{"name": "Bridge", "instructions": "Lift your hips", "image_path": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg", "sets": 3, "reps": 10},
+              {"name": "Cat-camel", "instructions": "Slowly", "sets": 2, "reps": 8}]'::jsonb)) as p1,
+         (select id from save_programme(null, 'a0000000-0000-0000-0000-000000000002', null, 'Neck programme', null,
+            '[{"name": "Chin tuck", "image_path": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg", "reps": 10}]'::jsonb)) as p2;
+grant select on go_progs to authenticated;
+insert into storage.objects (bucket_id, name) values ('exercise-images', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg'), ('exercise-images', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_programmes()) = 1 and go_programmes() -> 0 ->> 'title' = 'Back programme'
+                   and jsonb_array_length(go_programmes() -> 0 -> 'items') = 2 and (go_programmes() -> 0 -> 'items' -> 0 ->> 'sets')::int = 3),
+                  'a patient sees their own active programme with its exercises in order');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'exercise-images') = 1
+                  and exists (select 1 from storage.objects where name = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg'),
+                  'a patient can open the pictures in their programme, and no others');
+select go_log_session((select p1 from go_progs), current_date, 'hard', 'Tight on the left');
+select go_log_session((select p1 from go_progs), current_date, 'ok', null);
+select go_log_session((select p1 from go_progs), current_date - 3, 'easy');
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 2
+                   and go_programmes() -> 0 -> 'sessions' -> 0 ->> 'feeling' = 'ok'), 'ticking a day off twice keeps one tick, with the latest feeling');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date - 9) $q$, 'last seven days');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date + 2) $q$, 'last seven days');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date, 'great') $q$, 'how it felt');
+select pg_temp.expect_error($q$ select go_log_session((select p2 from go_progs), current_date) $q$, 'isn''t active');
+select go_undo_session((select p1 from go_progs), current_date - 3);
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 1), 'a tick can be undone');
+select pg_temp.expect_error($q$ select * from exercise_sessions $q$, 'permission denied');
+select pg_temp.expect_error($q$ select * from programme_adherence() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select go_undo_session((select p1 from go_progs), current_date);
+select pg_temp.ok((select jsonb_array_length(go_programmes() -> 0 -> 'sessions') = 0 and go_programmes() -> 0 ->> 'title' = 'Neck programme'),
+                  'another patient sees only their own programme, and can''t untick someone else''s day');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'programmes' -> 0 -> 'sessions') = 1),
+                  'the clinician sees the patient''s ticks on the clinical record');
+select pg_temp.ok((select done_7 = 1 and uses_go and hard_7 = 0 from programme_adherence() where programme_id = (select p1 from go_progs)),
+                  'the clinician sees who keeps up');
+select pg_temp.ok(exists (select 1 from access_log where action = 'view_adherence'), 'looking at who keeps up is logged');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select * from programme_adherence() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select set_programme_status((select p1 from go_progs), 'stopped');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok(go_programmes() = '[]'::jsonb and (select count(*) from storage.objects) = 0, 'a stopped programme and its pictures disappear from the app');
+select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs), current_date) $q$, 'isn''t active');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.expect_error($q$ select go_programmes() $q$, 'isn''t linked');
+
+-- ===== KN Physio Go: progress and pain check-ins =====
+reset role;
+update public.outcome_measures set notes = 'clinician only: query malingering' where patient_id = 'a0000000-0000-0000-0000-000000000001';
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'plans') >= 1 and go_progress()::text like '%Mechanical low back pain%'
+                   and jsonb_array_length(go_progress() -> 'measures') >= 3), 'a patient sees their plans and the scores Kabelo recorded');
+select pg_temp.ok(go_progress()::text not like '%malingering%', 'the clinician''s notes on a score are never shown to the patient');
+select go_pain_checkin(6, 'Stiff in the morning');
+select go_pain_checkin(4, null);
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'checkins') = 1 and (go_progress() -> 'checkins' -> 0 ->> 'pain')::int = 4),
+                  'checking in twice in a day keeps the latest');
+select pg_temp.expect_error($q$ select go_pain_checkin(11) $q$, '0 \(no pain\) to 10');
+select pg_temp.expect_error($q$ select go_pain_checkin(null) $q$, '0 \(no pain\) to 10');
+select pg_temp.expect_error($q$ select * from pain_checkins $q$, 'permission denied');
+select pg_temp.ok(high_pain_count() = 0, 'a patient gets nothing from the clinicians'' count');
+select pg_temp.expect_error($q$ select * from recent_pain_checkins() $q$, 'clinicians only');
+reset role;
+insert into public.pain_checkins (patient_id, checked_on, pain) values ('a0000000-0000-0000-0000-000000000001', current_date - 2, 8);
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select go_pain_checkin(9, 'Worse after the drive');
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'checkins') = 1 and jsonb_array_length(go_progress() -> 'measures') = 0),
+                  'another patient sees only their own check-ins and scores');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok(high_pain_count() = 1, 'Today counts patients whose latest check-in is 7/10 or worse');
+select pg_temp.ok((select last_pain = 4 and previous_pain = 8 and checkins = 2 from recent_pain_checkins() where patient_id = 'a0000000-0000-0000-0000-000000000001')
+                  and (select last_pain = 9 and last_note = 'Worse after the drive' from recent_pain_checkins() where patient_id = 'a0000000-0000-0000-0000-000000000002'),
+                  'the clinician sees each patient''s latest pain and the one before');
+select pg_temp.ok(exists (select 1 from access_log where action = 'view_checkins'), 'looking at check-ins is logged');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'checkins') = 2),
+                  'the clinical record has the patient''s check-ins');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok(high_pain_count() = 0, 'reception gets no count');
+select pg_temp.expect_error($q$ select * from recent_pain_checkins() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.expect_error($q$ select go_progress() $q$, 'isn''t linked');
+
+-- ===== KN Physio Go: invoices and proof of payment =====
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_invoices()) = 3), 'a patient sees their issued and voided invoices, never drafts');
+select pg_temp.ok((select (x ->> 'patient_owes_cents')::bigint = 59800 from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0003')
+                  and (select (x ->> 'patient_owes_cents')::bigint = 0 and (x ->> 'scheme_paid_cents')::bigint = 45000 from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0002')
+                  and (select (x ->> 'patient_owes_cents')::bigint = 0 from jsonb_array_elements(go_invoices()) x where x ->> 'status' = 'void'),
+                  'each invoice says what the medical aid paid and what the patient owes');
+select pg_temp.ok((select jsonb_array_length(go_invoice('10000000-0000-0000-0000-000000000002') -> 'invoice_lines') >= 1
+                   and jsonb_array_length(go_invoice('10000000-0000-0000-0000-000000000002') -> 'payments') = 2
+                   and not (go_invoice('10000000-0000-0000-0000-000000000002') -> 'payments' -> 0 ? 'notes')
+                   and not (go_invoice('10000000-0000-0000-0000-000000000002') -> 'claims' -> 0 ? 'notes')),
+                  'an invoice comes with its lines, payments and claims, without internal notes');
+select pg_temp.ok((go_bank_details() ->> 'practice_name') is not null, 'the patient gets the practice''s bank details');
+create temp table go_proof as select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 59800, current_date, 'INV-0003', 'Paid from my FNB app', 'jpg') as path;
+grant select on go_proof to authenticated;
+select pg_temp.ok((select path ~ '^a0000000-0000-0000-0000-000000000001/[0-9a-f-]{36}\.jpg$' from go_proof), 'proof of payment gets a path in the patient''s own folder');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000001', 100, current_date, null, null, 'jpg') $q$, 'open invoices');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 0, current_date, null, null, 'jpg') $q$, 'amount');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 100, current_date + 2, null, null, 'jpg') $q$, 'not in the future');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 100, current_date, null, null, 'exe') $q$, 'photo or a PDF');
+insert into storage.objects (bucket_id, name) select 'payment-proofs', path from go_proof;
+select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('payment-proofs', 'a0000000-0000-0000-0000-000000000001/other.jpg') $q$, 'row-level security');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'the patient can upload to that path only, and see their own proof');
+select pg_temp.ok((select count(*) from payment_proofs) = 0, 'a patient can''t read the proofs table');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 0 and go_invoices() = '[]'::jsonb, 'another patient sees neither the proof nor the invoices');
+select pg_temp.expect_error($q$ select go_invoice('10000000-0000-0000-0000-000000000004') $q$, 'not found');
+select pg_temp.expect_error($q$ select accept_payment_proof((select id from payment_proof_list() limit 1), 100, current_date) $q$, 'Not allowed');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) = 1 and min(patient_owes_cents) = 59800 and min(invoice_number) = 'INV-0003' from payment_proof_list()),
+                  'reception sees the proof waiting, with what the patient owes');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'staff can open the proof');
+delete from storage.objects where bucket_id = 'payment-proofs' and true;
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'proof of payment can''t be deleted');
+select pg_temp.ok((select accept_payment_proof(id, 59800, current_date, 'eft') is not null from payment_proof_list()), 'accepting the proof records the payment');
+select pg_temp.ok((select payer = 'patient' and amount_cents = 59800 and reference = 'INV-0003' from payments where invoice_id = '10000000-0000-0000-0000-000000000004'),
+                  'the payment is the patient''s, with their reference');
+select pg_temp.ok(not exists (select 1 from payment_proof_list()) and (select count(*) from payment_proof_list(false)) = 1, 'it leaves the waiting list');
+select pg_temp.expect_error($q$ select accept_payment_proof((select id from payment_proof_list(false) limit 1), 100, current_date) $q$, 'already been dealt with');
+delete from payments where invoice_id = '10000000-0000-0000-0000-000000000004';
+select pg_temp.ok((select count(*) from payment_proof_list()) = 1, 'removing a payment made by mistake puts the proof back in the waiting list');
+select pg_temp.expect_error($q$ select decline_payment_proof((select id from payment_proof_list() limit 1), ' ') $q$, 'short message');
+select decline_payment_proof((select id from payment_proof_list() limit 1), 'We can''t see this payment yet. Please send the bank''s confirmation.');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select x -> 'proofs' -> 0 ->> 'status' = 'not_found' and x -> 'proofs' -> 0 ->> 'reply' like 'We can''t see%'
+                   from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0003'), 'the patient sees the reply on their invoice');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.ok(not exists (select 1 from payment_proof_list(false)) and (select count(*) from payment_proofs) = 0, 'a stranger sees no proofs');
+select pg_temp.expect_error($q$ select go_invoices() $q$, 'isn''t linked');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
