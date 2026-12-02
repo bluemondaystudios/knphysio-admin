@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { EncounterKind, LetterKind, LetterTextKey, ProgrammeAdherence, RecentPain, Referrer, ReportLetter, VisitRequest } from './types';
+import type { EncounterKind, LetterKind, LetterTextKey, PaymentMethod, PaymentProof, ProgrammeAdherence, RecentPain, Referrer, ReportLetter, VisitRequest } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -1263,5 +1263,55 @@ export function useHighPainCount(enabled: boolean) {
       return (data as number) ?? 0;
     },
     refetchInterval: 10 * 60_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Proof of payment sent in KN Physio Go (migration 0016)
+// ---------------------------------------------------------------------------
+
+export function usePaymentProofs(all = false) {
+  return useQuery({
+    queryKey: ['payment-proofs', all],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('payment_proof_list', { p_open_only: !all });
+      if (error) throw error;
+      return (data as PaymentProof[]).map((p) => ({ ...p, amount_cents: Number(p.amount_cents), invoice_total_cents: Number(p.invoice_total_cents), patient_owes_cents: Number(p.patient_owes_cents) }));
+    },
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/** A short-lived link to the proof (photo or PDF) in the private bucket. */
+export async function proofUrl(path: string): Promise<string> {
+  const { data, error } = await requireSupabase().storage.from('payment-proofs').createSignedUrl(path, 300);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
+export function useAcceptProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { proofId: string; amountCents: number; paidOn: string; method: PaymentMethod }) => {
+      const { data, error } = await requireSupabase().rpc('accept_payment_proof', { p_proof_id: v.proofId, p_amount_cents: v.amountCents, p_paid_on: v.paidOn, p_method: v.method });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['payment-proofs'] });
+      void qc.invalidateQueries({ queryKey: ['invoices'] });
+      void qc.invalidateQueries({ queryKey: ['invoice'] });
+    },
+  });
+}
+
+export function useDeclineProof() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { proofId: string; reply: string }) => {
+      const { error } = await requireSupabase().rpc('decline_payment_proof', { p_proof_id: v.proofId, p_reply: v.reply });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['payment-proofs'] }),
   });
 }

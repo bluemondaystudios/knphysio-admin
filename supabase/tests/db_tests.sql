@@ -755,6 +755,57 @@ select pg_temp.expect_error($q$ select * from recent_pain_checkins() $q$, 'clini
 select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
 select pg_temp.expect_error($q$ select go_progress() $q$, 'isn''t linked');
 
+-- ===== KN Physio Go: invoices and proof of payment =====
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_invoices()) = 3), 'a patient sees their issued and voided invoices, never drafts');
+select pg_temp.ok((select (x ->> 'patient_owes_cents')::bigint = 59800 from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0003')
+                  and (select (x ->> 'patient_owes_cents')::bigint = 0 and (x ->> 'scheme_paid_cents')::bigint = 45000 from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0002')
+                  and (select (x ->> 'patient_owes_cents')::bigint = 0 from jsonb_array_elements(go_invoices()) x where x ->> 'status' = 'void'),
+                  'each invoice says what the medical aid paid and what the patient owes');
+select pg_temp.ok((select jsonb_array_length(go_invoice('10000000-0000-0000-0000-000000000002') -> 'invoice_lines') >= 1
+                   and jsonb_array_length(go_invoice('10000000-0000-0000-0000-000000000002') -> 'payments') = 2
+                   and not (go_invoice('10000000-0000-0000-0000-000000000002') -> 'payments' -> 0 ? 'notes')
+                   and not (go_invoice('10000000-0000-0000-0000-000000000002') -> 'claims' -> 0 ? 'notes')),
+                  'an invoice comes with its lines, payments and claims, without internal notes');
+select pg_temp.ok((go_bank_details() ->> 'practice_name') is not null, 'the patient gets the practice''s bank details');
+create temp table go_proof as select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 59800, current_date, 'INV-0003', 'Paid from my FNB app', 'jpg') as path;
+grant select on go_proof to authenticated;
+select pg_temp.ok((select path ~ '^a0000000-0000-0000-0000-000000000001/[0-9a-f-]{36}\.jpg$' from go_proof), 'proof of payment gets a path in the patient''s own folder');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000001', 100, current_date, null, null, 'jpg') $q$, 'open invoices');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 0, current_date, null, null, 'jpg') $q$, 'amount');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 100, current_date + 2, null, null, 'jpg') $q$, 'not in the future');
+select pg_temp.expect_error($q$ select go_add_payment_proof('10000000-0000-0000-0000-000000000004', 100, current_date, null, null, 'exe') $q$, 'photo or a PDF');
+insert into storage.objects (bucket_id, name) select 'payment-proofs', path from go_proof;
+select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('payment-proofs', 'a0000000-0000-0000-0000-000000000001/other.jpg') $q$, 'row-level security');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'the patient can upload to that path only, and see their own proof');
+select pg_temp.ok((select count(*) from payment_proofs) = 0, 'a patient can''t read the proofs table');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 0 and go_invoices() = '[]'::jsonb, 'another patient sees neither the proof nor the invoices');
+select pg_temp.expect_error($q$ select go_invoice('10000000-0000-0000-0000-000000000004') $q$, 'not found');
+select pg_temp.expect_error($q$ select accept_payment_proof((select id from payment_proof_list() limit 1), 100, current_date) $q$, 'Not allowed');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) = 1 and min(patient_owes_cents) = 59800 and min(invoice_number) = 'INV-0003' from payment_proof_list()),
+                  'reception sees the proof waiting, with what the patient owes');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'staff can open the proof');
+delete from storage.objects where bucket_id = 'payment-proofs' and true;
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'payment-proofs') = 1, 'proof of payment can''t be deleted');
+select pg_temp.ok((select accept_payment_proof(id, 59800, current_date, 'eft') is not null from payment_proof_list()), 'accepting the proof records the payment');
+select pg_temp.ok((select payer = 'patient' and amount_cents = 59800 and reference = 'INV-0003' from payments where invoice_id = '10000000-0000-0000-0000-000000000004'),
+                  'the payment is the patient''s, with their reference');
+select pg_temp.ok(not exists (select 1 from payment_proof_list()) and (select count(*) from payment_proof_list(false)) = 1, 'it leaves the waiting list');
+select pg_temp.expect_error($q$ select accept_payment_proof((select id from payment_proof_list(false) limit 1), 100, current_date) $q$, 'already been dealt with');
+delete from payments where invoice_id = '10000000-0000-0000-0000-000000000004';
+select pg_temp.ok((select count(*) from payment_proof_list()) = 1, 'removing a payment made by mistake puts the proof back in the waiting list');
+select pg_temp.expect_error($q$ select decline_payment_proof((select id from payment_proof_list() limit 1), ' ') $q$, 'short message');
+select decline_payment_proof((select id from payment_proof_list() limit 1), 'We can''t see this payment yet. Please send the bank''s confirmation.');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select x -> 'proofs' -> 0 ->> 'status' = 'not_found' and x -> 'proofs' -> 0 ->> 'reply' like 'We can''t see%'
+                   from jsonb_array_elements(go_invoices()) x where x ->> 'number' = 'INV-0003'), 'the patient sees the reply on their invoice');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.ok(not exists (select 1 from payment_proof_list(false)) and (select count(*) from payment_proofs) = 0, 'a stranger sees no proofs');
+select pg_temp.expect_error($q$ select go_invoices() $q$, 'isn''t linked');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

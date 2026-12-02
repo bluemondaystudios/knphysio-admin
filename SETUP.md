@@ -17,7 +17,7 @@ Each step links straight to the right screen. Do them in order; most take a minu
 ## 2. Database (one short paste)
 
 1. Open the [SQL editor](https://supabase.com/dashboard/project/zgaolfrbyjciaoawulxm/sql/new).
-2. Paste [`supabase/setup/run-from-github.sql`](supabase/setup/run-from-github.sql) (about 20 lines) and press **Run**. The database downloads the full setup file from GitHub and runs it as one transaction: if anything fails, nothing is applied. The last line should show **33** tables created.
+2. Paste [`supabase/setup/run-from-github.sql`](supabase/setup/run-from-github.sql) (about 20 lines) and press **Run**. The database downloads the full setup file from GitHub and runs it as one transaction: if anything fails, nothing is applied. The last line should show **34** tables created.
    Run it **once**, on this new project only.
    - On a computer you can instead paste all of [`supabase/setup/all-migrations.sql`](supabase/setup/all-migrations.sql). Don't try that on a phone: phones only paste part of a file that long.
    - If it says something "already exists", an earlier attempt got partly in. Stop and ask before running anything else.

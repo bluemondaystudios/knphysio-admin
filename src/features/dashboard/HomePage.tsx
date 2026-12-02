@@ -8,6 +8,7 @@ import { usePatientSearch, useSettings, useTodaysEncounters } from '../../lib/ap
 import { backupDue, daysSinceBackup } from '../../lib/backupReminder';
 import { TodayAppointments } from '../diary/TodayAppointments';
 import { HighPainCard, WaitingRequestsCard } from '../requests/VisitRequestsPage';
+import { WaitingProofsCard } from '../requests/PaymentProofsPage';
 import { ageSex, patientName } from '../../lib/patientDisplay';
 
 export function HomePage() {
@@ -46,6 +47,7 @@ export function HomePage() {
 
       <HighPainCard />
       <WaitingRequestsCard />
+      <WaitingProofsCard />
 
       <TodayAppointments />
 

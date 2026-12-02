@@ -40,6 +40,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     visit_requests: [],
     exercise_sessions: [],
     pain_checkins: [],
+    payment_proofs: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -449,6 +450,30 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       db.patient_accounts.push(row);
       return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
     },
+    payment_proof_list: ({ p_open_only }) => db.payment_proofs.filter((x) => x.status === 'received' || !p_open_only).map((x) => {
+      const p = db.patients.find((y) => y.id === x.patient_id) ?? {};
+      const inv = db.invoices.find((y) => y.id === x.invoice_id) ?? {};
+      const paid = db.payments.filter((y) => y.invoice_id === inv.id).reduce((t, y) => t + Number(y.amount_cents), 0);
+      return { ...x, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null, patient_phone: p.phone ?? null,
+        invoice_number: inv.number, invoice_total_cents: inv.total_cents, patient_owes_cents: Math.max(0, inv.total_cents - paid),
+        reviewed_by_name: db.staff.find((st) => st.user_id === x.reviewed_by)?.display_name ?? null };
+    }).sort((a, b) => (a.status === 'received' ? 0 : 1) - (b.status === 'received' ? 0 : 1) || a.created_at.localeCompare(b.created_at)),
+    accept_payment_proof: ({ p_proof_id, p_amount_cents, p_paid_on, p_method }) => {
+      const x = db.payment_proofs.find((y) => y.id === p_proof_id);
+      if (!x || x.status !== 'received') throw new DbError('This proof of payment has already been dealt with');
+      const pay = { id: uuid(), invoice_id: x.invoice_id, payer: 'patient', claim_id: null, paid_on: p_paid_on, amount_cents: p_amount_cents, method: p_method ?? 'eft',
+        reference: x.reference ?? 'Proof of payment (KN Physio Go)', notes: 'From proof of payment sent in KN Physio Go', created_at: now() };
+      db.payments.push(pay);
+      Object.assign(x, { status: 'accepted', payment_id: pay.id, reviewed_by: me.id, reviewed_at: now() });
+      return pay.id;
+    },
+    decline_payment_proof: ({ p_proof_id, p_reply }) => {
+      if (!(p_reply || '').trim()) throw new DbError("Write a short message for the patient: they'll see it in the app");
+      const x = db.payment_proofs.find((y) => y.id === p_proof_id && y.status === 'received');
+      if (!x) throw new DbError('This proof of payment has already been dealt with');
+      Object.assign(x, { status: 'not_found', reply: p_reply.trim(), reviewed_by: me.id, reviewed_at: now() });
+      return null;
+    },
     recent_pain_checkins: ({ p_days }) => {
       clinicianOnly();
       log(null, 'view_checkins');
@@ -772,7 +797,16 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   };
   /** The patient checks in with their pain in KN Physio Go (go_pain_checkin()) */
   const addCheckin = (patient_id, checked_on, pain, note = null) => { db.pain_checkins.push({ id: uuid(), patient_id, checked_on, pain, note, created_at: now() }); };
-  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession, addCheckin };
+  /** A patient sends proof of payment in KN Physio Go (go_add_payment_proof() + the upload) */
+  const addProof = (r) => {
+    const id = uuid();
+    const row = { id, reference: null, note: null, file_type: 'jpg', status: 'received', reply: null, payment_id: null, reviewed_by: null, reviewed_at: null,
+      created_at: now(), storage_path: `${r.patient_id}/${id}.jpg`, ...r };
+    db.payment_proofs.push(row);
+    storage.set(`payment-proofs/${row.storage_path}`, { bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#eee"/><text x="20" y="100">FNB: Payment successful</text></svg>'), contentType: 'image/svg+xml' });
+    return row;
+  };
+  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession, addCheckin, addProof };
 }
 
 module.exports = { createFakeSupabase };

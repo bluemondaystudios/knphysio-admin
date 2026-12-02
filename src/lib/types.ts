@@ -524,3 +524,30 @@ export interface ReportLetter {
   created_at: string;
   last_sent_at: string | null;
 }
+
+export type ProofStatus = 'received' | 'accepted' | 'not_found';
+
+/** Proof of payment a patient sent in KN Physio Go (payment_proof_list(), migration 0016) */
+export interface PaymentProof {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  patient_phone: string | null;
+  invoice_id: string;
+  invoice_number: string;
+  invoice_total_cents: number;
+  patient_owes_cents: number;
+  amount_cents: number;
+  paid_on: string;
+  reference: string | null;
+  note: string | null;
+  storage_path: string;
+  file_type: 'jpg' | 'pdf';
+  status: ProofStatus;
+  reply: string | null;
+  payment_id: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  reviewed_by_name: string | null;
+}
