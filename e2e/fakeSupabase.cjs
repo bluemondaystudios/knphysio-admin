@@ -36,6 +36,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     treatment_plans: [],
     exercises: [],
     referrers: [],
+    patient_accounts: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -426,6 +427,28 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       log(l.patient_id, 'send_report', `${l.kind} report`);
       return l.last_sent_at;
     },
+    patient_account_status: ({ p_patient_id }) => db.patient_accounts.filter((a) => a.patient_id === p_patient_id)
+      .map((a) => ({ login: a.login, login_email: a.login_email, active: a.active, must_change_password: a.must_change_password, created_at: a.created_at, last_seen_at: a.last_seen_at })),
+    link_patient_account: ({ p_patient_id, p_login }) => {
+      if (!me.is_admin) throw new DbError('Not allowed: only an admin can give a patient access to KN Physio Go');
+      const v = String(p_login ?? '').trim().toLowerCase();
+      const d = v.replace(/\D/g, '');
+      const email = v.includes('@') ? v : /^0\d{9}$/.test(d) ? `27${d.slice(1)}@phone.knphysio.online` : /^27\d{9}$/.test(d) ? `${d}@phone.knphysio.online` : null;
+      if (!email) throw new DbError("Enter the patient's cellphone number (e.g. 082 123 4567) or email");
+      const uid = logins[email];
+      if (!uid) throw new DbError(`There's no login ${email} yet. Create it in Supabase first (Authentication → Users → Add user, with a temporary password and Auto confirm), then try again.`);
+      db.patient_accounts = db.patient_accounts.filter((a) => a.patient_id !== p_patient_id);
+      const row = { user_id: uid, patient_id: p_patient_id, login: String(p_login).trim(), login_email: email, must_change_password: true, active: true, created_at: now(), last_seen_at: null };
+      db.patient_accounts.push(row);
+      return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
+    },
+    set_patient_account_active: ({ p_patient_id, p_active }) => {
+      if (!me.is_admin) throw new DbError("Not allowed: only an admin can change a patient's access");
+      const a = db.patient_accounts.find((x) => x.patient_id === p_patient_id);
+      if (!a) throw new DbError('This patient has no KN Physio Go login');
+      a.active = p_active;
+      return null;
+    },
     delete_measure: ({ p_id }) => {
       clinicianOnly();
       const m = db.outcome_measures.find((x) => x.id === p_id);
@@ -661,7 +684,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
 
   /** Sign in as someone else against the same data (e.g. reception books, the doctor sees it). */
   const setUser = (who) => { me = people[who]; verified = false; };
-  return { handle, db, storage, setUser };
+  /** A login created in Supabase (Authentication → Users) that isn't staff */
+  const addLogin = (email) => { logins[email.toLowerCase()] = uuid(); };
+  return { handle, db, storage, setUser, addLogin };
 }
 
 module.exports = { createFakeSupabase };
