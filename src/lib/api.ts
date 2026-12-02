@@ -9,6 +9,7 @@ import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, Clinical
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
 import { receiptPath } from './receipts';
+import { GO_HELPER_MISSING } from './goLogin';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
@@ -1313,5 +1314,42 @@ export function useDeclineProof() {
       if (error) throw error;
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['payment-proofs'] }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// KN Physio Go logins created and reset by the go-login Edge Function (supabase/functions/go-login)
+// ---------------------------------------------------------------------------
+
+export interface GoLoginResult { login_email: string; temporary_password: string }
+
+/** Calls the go-login function; errors carry its plain message (or say the helper isn't set up yet). */
+async function callGoLogin(body: Record<string, string>): Promise<GoLoginResult> {
+  const { data, error } = await requireSupabase().functions.invoke('go-login', { body });
+  if (!error) return data as GoLoginResult;
+  const ctx = (error as { context?: Response }).context;
+  let message = '';
+  let status = 0;
+  if (ctx && typeof ctx.json === 'function') {
+    status = ctx.status;
+    try { message = ((await ctx.json()) as { error?: string }).error ?? ''; } catch { /* not JSON */ }
+  }
+  if (!message && (status === 404 || error.name === 'FunctionsFetchError' || error.name === 'FunctionsRelayError')) message = GO_HELPER_MISSING;
+  throw Object.assign(new Error(message || error.message), { status });
+}
+
+export function useCreateGoLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { patientId: string; login: string }) => callGoLogin({ action: 'create', patient_id: v.patientId, login: v.login }),
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
+  });
+}
+
+export function useResetGoPassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { patientId: string }) => callGoLogin({ action: 'reset', patient_id: v.patientId }),
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['go-account', v.patientId] }),
   });
 }

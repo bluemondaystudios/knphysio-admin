@@ -49,6 +49,25 @@ Sign in, set up the authenticator app, then as Kabelo:
 - **More → Staff:** add reception and any nurses.
 - **More → Backup:** make the first backup.
 
+## 6. KN Physio Go login helper (once)
+
+With this in place, an admin creates a patient's KN Physio Go login, or gives them a new temporary password, straight from the patient page (**Create login**, **Reset password**). Without it, those buttons say the helper isn't set up, and the login is created by hand in Supabase instead (the steps are on the same page).
+
+It's a small Supabase **Edge Function** called `go-login`. It holds the project's secret key inside Supabase, so the key never reaches the website. It only works for a signed-in admin, and links logins through the database's own rules.
+
+**From the Supabase dashboard (works on a phone or laptop):**
+1. [Edge Functions](https://supabase.com/dashboard/project/zgaolfrbyjciaoawulxm/functions) → **Deploy a new function** → **Via Editor**.
+2. Name it exactly `go-login`.
+3. Delete the example code, and paste the whole of [`supabase/functions/go-login/index.ts`](supabase/functions/go-login/index.ts) (open it on GitHub, then **Raw**, select all and copy).
+4. **Deploy function.**
+5. Test: in the admin app, open a test patient → KN Physio Go → **Create login**.
+
+**Or with the Supabase CLI** (on a laptop): `supabase functions deploy go-login --project-ref zgaolfrbyjciaoawulxm`.
+
+If **Create login** says "Invalid JWT" or "Unauthorized", open the function's **Details** in Supabase, switch off **Enforce JWT verification** and save. It's safe: the function asks the database who's calling, and the database refuses anyone who isn't an admin.
+
+When `index.ts` changes in a later version, paste it again (or redeploy with the CLI).
+
 ## If a phone is lost
 
 [Users](https://supabase.com/dashboard/project/zgaolfrbyjciaoawulxm/auth/users) → the person → remove their MFA factor and sign them out everywhere. They set up the authenticator again when they next sign in.

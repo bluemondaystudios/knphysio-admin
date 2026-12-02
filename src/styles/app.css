@@ -529,3 +529,7 @@ details > summary { cursor: pointer; min-height: 32px; }
 .high-pain-banner .list-icon { color: #c53030; }
 .checkins-block { display: grid; gap: 6px; margin-bottom: 12px; }
 .section-title { margin: 8px 0 0; }
+.go-new { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--gold-light); }
+.go-new p { margin: 0; }
+.go-manual summary { cursor: pointer; color: var(--navy); padding: 6px 0; }
+.go-manual[open] summary { margin-bottom: 6px; }

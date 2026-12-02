@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 
-function createFakeSupabase({ today, as = 'doctor' }) {
+function createFakeSupabase({ today, as = 'doctor', goHelper = true }) {
   const people = {
     doctor: { id: '00000000-0000-0000-0000-00000000000d', email: 'doctor@example.com', display_name: 'Kabelo Nyalungu', role: 'clinician', is_admin: true },
     reception: { id: '00000000-0000-0000-0000-00000000000c', email: 'reception@example.com', display_name: 'Lindiwe Khumalo', role: 'reception', is_admin: false },
@@ -639,6 +639,32 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     const path = u.pathname;
     const json = (status, data) => ({ status, body: data === undefined ? '' : JSON.stringify(data) });
     try {
+      // ---- Edge Function go-login (supabase/functions/go-login); goHelper: false = not deployed yet ----
+      if (path === '/functions/v1/go-login') {
+        if (method === 'OPTIONS') return { status: 200, body: 'ok' };
+        if (!goHelper) return json(404, { code: 'NOT_FOUND', message: 'Requested function was not found' });
+        const input = JSON.parse(body || '{}');
+        if (!me.is_admin) return json(403, { error: 'Only an admin can create or reset KN Physio Go logins' });
+        const pw = 'test-2345-pass';
+        if (input.action === 'create') {
+          const v = String(input.login ?? '').trim().toLowerCase();
+          const d = v.replace(/\D/g, '');
+          const email = v.includes('@') ? v : /^0\d{9}$/.test(d) ? `27${d.slice(1)}@phone.knphysio.online` : null;
+          if (!email) return json(400, { error: "Enter the patient's cellphone number (e.g. 082 123 4567) or email" });
+          if (logins[email]) return json(409, { error: `There's already a login ${email}. If it's this patient's, link it below instead, then use Reset password.` });
+          logins[email] = uuid();
+          try { rpc.link_patient_account({ p_patient_id: input.patient_id, p_login: input.login }); }
+          catch (e) { delete logins[email]; return json(400, { error: e.message }); }
+          return json(200, { login_email: email, temporary_password: pw });
+        }
+        if (input.action === 'reset') {
+          const a = db.patient_accounts.find((x) => x.patient_id === input.patient_id);
+          if (!a) return json(404, { error: 'This patient has no KN Physio Go login yet' });
+          a.must_change_password = true;
+          return json(200, { login_email: a.login_email, temporary_password: 'rset-6789-word' });
+        }
+        return json(400, { error: 'Unknown action' });
+      }
       // ---- Storage ----
       const signPost = /^\/storage\/v1\/object\/sign\/([^/]+)\/(.+)$/.exec(path);
       if (method === 'POST' && signPost) {
