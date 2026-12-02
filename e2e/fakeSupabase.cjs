@@ -37,6 +37,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     exercises: [],
     referrers: [],
     patient_accounts: [],
+    visit_requests: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -442,6 +443,37 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       db.patient_accounts.push(row);
       return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
     },
+    visit_request_list: ({ p_waiting_only }) => db.visit_requests
+      .filter((r) => r.status === 'waiting' || !p_waiting_only)
+      .map((r) => {
+        const p = db.patients.find((x) => x.id === r.patient_id) ?? {};
+        const a = db.appointments.find((x) => x.id === r.appointment_id);
+        const by = db.staff.find((x) => x.user_id === r.decided_by);
+        return { ...r, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no ?? null, patient_phone: p.phone ?? null,
+          patient_address: p.address ?? null, starts_at: a?.starts_at ?? null, decided_by_name: by?.display_name ?? null };
+      })
+      .sort((x, y) => (x.status === 'waiting' ? 0 : 1) - (y.status === 'waiting' ? 0 : 1)
+        || (x.status === 'waiting' ? x.preferred_date.localeCompare(y.preferred_date) : y.created_at.localeCompare(x.created_at))),
+    book_visit_request: ({ p_request_id, p_starts_at, p_duration_minutes, p_clinician_id, p_kind, p_reason, p_notes, p_reply }) => {
+      const r = db.visit_requests.find((x) => x.id === p_request_id);
+      if (!r) throw new DbError('Request not found');
+      if (r.status !== 'waiting') throw new DbError(`This request is already ${r.status}`);
+      const p = db.patients.find((x) => x.id === r.patient_id);
+      const same = (r.address || '').trim().toLowerCase() === (p?.address || '').trim().toLowerCase();
+      const a = { id: uuid(), patient_id: r.patient_id, caller_name: null, caller_phone: null, starts_at: p_starts_at, duration_minutes: p_duration_minutes ?? 60,
+        kind: p_kind ?? 'home_visit', reason: (p_reason || '').trim() || r.reason, clinician_id: p_clinician_id ?? null, status: 'booked', source: 'app',
+        encounter_id: null, notes: (p_notes || '').trim() || null, visit_address: same ? null : r.address, created_at: now(), updated_at: now() };
+      db.appointments.push(a);
+      Object.assign(r, { status: 'booked', appointment_id: a.id, reply: (p_reply || '').trim() || null, decided_by: me.id, decided_at: now(), updated_at: now() });
+      return a.id;
+    },
+    decline_visit_request: ({ p_request_id, p_reply }) => {
+      if (!(p_reply || '').trim()) throw new DbError("Write a short message for the patient: they'll see it in the app");
+      const r = db.visit_requests.find((x) => x.id === p_request_id && x.status === 'waiting');
+      if (!r) throw new DbError('This request has already been answered or withdrawn');
+      Object.assign(r, { status: 'declined', reply: p_reply.trim(), decided_by: me.id, decided_at: now(), updated_at: now() });
+      return null;
+    },
     set_patient_account_active: ({ p_patient_id, p_active }) => {
       if (!me.is_admin) throw new DbError("Not allowed: only an admin can change a patient's access");
       const a = db.patient_accounts.find((x) => x.patient_id === p_patient_id);
@@ -686,7 +718,14 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   const setUser = (who) => { me = people[who]; verified = false; };
   /** A login created in Supabase (Authentication → Users) that isn't staff */
   const addLogin = (email) => { logins[email.toLowerCase()] = uuid(); };
-  return { handle, db, storage, setUser, addLogin };
+  /** A patient asks for a home visit in KN Physio Go (go_request_visit()) */
+  const addVisitRequest = (r) => {
+    const row = { id: uuid(), preferred_time: 'any', phone: null, status: 'waiting', appointment_id: null, reply: null, decided_by: null, decided_at: null,
+      created_at: now(), updated_at: now(), ...r };
+    db.visit_requests.push(row);
+    return row;
+  };
+  return { handle, db, storage, setUser, addLogin, addVisitRequest };
 }
 
 module.exports = { createFakeSupabase };

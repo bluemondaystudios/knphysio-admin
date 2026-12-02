@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { useAppointments, usePatient, usePatientSearch, useSaveAppointment, useSettings, useStaffList } from '../../lib/api';
+import { useAppointments, useBookVisitRequest, usePatient, usePatientSearch, useSaveAppointment, useSettings, useStaffList } from '../../lib/api';
 import { friendlyError } from '../../lib/supabase';
 import { DURATIONS, SOURCE_LABEL, clashes, dateOf, localToIso, shiftDate, timeOf, type BookingSource } from '../../lib/diary';
 import { attempt } from '../../lib/attempt';
 import { patientName } from '../../lib/patientDisplay';
 import { useOnline } from '../../lib/useOnline';
-import type { Appointment, EncounterKind } from '../../lib/types';
+import type { Appointment, EncounterKind, VisitRequest } from '../../lib/types';
+import { PREFERRED_TIME_START } from '../../lib/visitRequests';
 import { useStaff } from '../auth/StaffContext';
 import { Field } from '../../ui/Field';
 import { KIND_LABELS } from '../clinical/VisitsSection';
@@ -16,29 +17,33 @@ export interface BookingDefaults {
   patientId?: string;
 }
 
-export function BookingForm({ appointment, defaults, onDone }: { appointment?: Appointment; defaults: BookingDefaults; onDone: (id: string) => void }) {
+/** With `request`, books a home visit asked for in KN Physio Go (the request is marked booked in the same step). */
+export function BookingForm({ appointment, defaults, request, onDone }: { appointment?: Appointment; defaults: BookingDefaults; request?: VisitRequest; onDone: (id: string) => void }) {
   const online = useOnline();
   const me = useStaff();
   const settings = useSettings();
   const staff = useStaffList();
   const save = useSaveAppointment();
+  const book = useBookVisitRequest();
+  const busy = save.isPending || book.isPending;
   const clinicians = (staff.data ?? []).filter((s) => s.role === 'clinician' && s.active);
   const myId = (staff.data ?? []).find((s) => s.is_me)?.user_id;
   const slot = settings.data?.slot_minutes ?? 60;
 
-  const [patientId, setPatientId] = useState<string | null>(appointment?.patient_id ?? defaults.patientId ?? null);
+  const [patientId, setPatientId] = useState<string | null>(appointment?.patient_id ?? request?.patient_id ?? defaults.patientId ?? null);
   const [caller, setCaller] = useState(!appointment?.patient_id && !!appointment?.caller_name);
   const [callerName, setCallerName] = useState(appointment?.caller_name ?? '');
   const [callerPhone, setCallerPhone] = useState(appointment?.caller_phone ?? '');
   const [search, setSearch] = useState('');
-  const [date, setDate] = useState(appointment ? dateOf(appointment.starts_at) : defaults.date);
-  const [time, setTime] = useState(appointment ? timeOf(appointment.starts_at) : defaults.time ?? '');
+  const [date, setDate] = useState(appointment ? dateOf(appointment.starts_at) : request?.preferred_date ?? defaults.date);
+  const [time, setTime] = useState(appointment ? timeOf(appointment.starts_at) : request ? PREFERRED_TIME_START[request.preferred_time] : defaults.time ?? '');
   const [duration, setDuration] = useState(appointment?.duration_minutes ?? slot);
-  const [kind, setKind] = useState<EncounterKind>(appointment?.kind ?? 'in_person');
+  const [kind, setKind] = useState<EncounterKind>(appointment?.kind ?? (request ? 'home_visit' : 'in_person'));
   const [clinician, setClinician] = useState(appointment?.clinician_id ?? (me?.role === 'clinician' ? myId ?? '' : clinicians.length === 1 ? clinicians[0]!.user_id : ''));
-  const [reason, setReason] = useState(appointment?.reason ?? '');
+  const [reason, setReason] = useState(appointment?.reason ?? request?.reason ?? '');
   const [source, setSource] = useState<BookingSource>(appointment?.source ?? 'phone');
   const [notes, setNotes] = useState(appointment?.notes ?? '');
+  const [reply, setReply] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const patient = usePatient(patientId ?? undefined);
@@ -56,6 +61,16 @@ export function BookingForm({ appointment, defaults, onDone }: { appointment?: A
     if (!caller && !patientId) return setError('Choose the patient, or book a new caller.');
     if (caller && !callerName.trim()) return setError("Enter the caller's name.");
     let id = '';
+    if (request) {
+      const ok = await attempt(async () => {
+        id = await book.mutateAsync({
+          requestId: request.id, startsAt, durationMinutes: duration, clinicianId: clinician || null, kind,
+          reason: reason.trim() || null, notes: notes.trim() || null, reply: reply.trim() || null,
+        });
+      });
+      if (ok) onDone(id);
+      return;
+    }
     const ok = await attempt(async () => {
       id = await save.mutateAsync({
         id: appointment?.id, starts_at: startsAt, duration_minutes: duration, kind, clinician_id: clinician || null, reason: reason.trim() || null,
@@ -73,7 +88,7 @@ export function BookingForm({ appointment, defaults, onDone }: { appointment?: A
         patientId && patient.data ? (
           <div className="card list-row static">
             <span className="list-main"><strong>{patientName(patient.data)}</strong><span className="muted small">{[patient.data.file_no, patient.data.phone].filter(Boolean).join(' · ')}</span></span>
-            {!appointment?.encounter_id ? <button type="button" className="btn btn-link" onClick={() => setPatientId(null)}>Change</button> : null}
+            {!appointment?.encounter_id && !request ? <button type="button" className="btn btn-link" onClick={() => setPatientId(null)}>Change</button> : null}
           </div>
         ) : (
           <>
@@ -129,14 +144,23 @@ export function BookingForm({ appointment, defaults, onDone }: { appointment?: A
       <Field id="bk-reason" label="Reason" optional hint="What the patient said, e.g. “repeat script”">
         <input id="bk-reason" className="input" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
-      <div className="row-2">
-        <Field id="bk-source" label="Booked by">
-          <select id="bk-source" className="input" value={source} onChange={(e) => setSource(e.target.value as BookingSource)}>
-            {(Object.keys(SOURCE_LABEL) as BookingSource[]).map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
-          </select>
-        </Field>
-        <Field id="bk-notes" label="Note" optional><input id="bk-notes" className="input" autoComplete="off" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-      </div>
+      {request ? (
+        <>
+          <Field id="bk-notes" label="Note" optional hint="For the practice only; the patient doesn't see it"><input id="bk-notes" className="input" autoComplete="off" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <Field id="bk-reply" label="Message to the patient" optional hint="Shown with the booking in KN Physio Go, e.g. “Please have your scans ready”">
+            <input id="bk-reply" className="input" autoComplete="off" value={reply} onChange={(e) => setReply(e.target.value)} />
+          </Field>
+        </>
+      ) : (
+        <div className="row-2">
+          <Field id="bk-source" label="Booked by">
+            <select id="bk-source" className="input" value={source} onChange={(e) => setSource(e.target.value as BookingSource)}>
+              {(Object.keys(SOURCE_LABEL) as BookingSource[]).filter((s) => s !== 'app' || source === 'app').map((s) => <option key={s} value={s}>{SOURCE_LABEL[s]}</option>)}
+            </select>
+          </Field>
+          <Field id="bk-notes" label="Note" optional><input id="bk-notes" className="input" autoComplete="off" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        </div>
+      )}
       {clash.length > 0 ? (
         <p className="alert alert-warn" role="status">
           This overlaps {clash.length === 1 ? 'another booking' : `${clash.length} other bookings`} with the same clinician at {clash.map((c) => timeOf(c.starts_at)).join(', ')}. You can still book it.
@@ -144,7 +168,8 @@ export function BookingForm({ appointment, defaults, onDone }: { appointment?: A
       ) : null}
       {error ? <p className="alert alert-error" role="alert">{error}</p> : null}
       {save.isError ? <p className="alert alert-error" role="alert">{friendlyError(save.error)}</p> : null}
-      <button type="submit" className="btn btn-primary btn-block" disabled={!online || save.isPending}>{appointment ? 'Save booking' : 'Book appointment'}</button>
+      {book.isError ? <p className="alert alert-error" role="alert">{friendlyError(book.error)}</p> : null}
+      <button type="submit" className="btn btn-primary btn-block" disabled={!online || busy}>{appointment ? 'Save booking' : request ? 'Book this visit' : 'Book appointment'}</button>
     </form>
   );
 }

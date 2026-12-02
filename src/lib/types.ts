@@ -303,8 +303,35 @@ export interface Appointment {
   source: import('./diary').BookingSource;
   encounter_id: string | null;
   notes: string | null;
+  /** Where a home visit happens when it isn't the patient's usual address (migration 0013) */
+  visit_address?: string | null;
   created_at: string;
   patients?: Pick<Patient, 'first_name' | 'last_name' | 'preferred_name' | 'file_no' | 'phone'> | null;
+}
+
+export type PreferredTime = 'morning' | 'afternoon' | 'late' | 'any';
+export type VisitRequestStatus = 'waiting' | 'booked' | 'declined' | 'withdrawn';
+
+/** A home visit asked for in KN Physio Go (visit_request_list()) */
+export interface VisitRequest {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  patient_phone: string | null;
+  patient_address: string | null;
+  preferred_date: string;
+  preferred_time: PreferredTime;
+  address: string;
+  reason: string;
+  phone: string | null;
+  status: VisitRequestStatus;
+  reply: string | null;
+  appointment_id: string | null;
+  starts_at: string | null;
+  created_at: string;
+  decided_at: string | null;
+  decided_by_name: string | null;
 }
 
 export type PlanStatus = 'active' | 'completed' | 'discharged';

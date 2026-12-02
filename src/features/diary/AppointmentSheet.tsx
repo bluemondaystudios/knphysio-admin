@@ -62,6 +62,7 @@ export function AppointmentDetail({ appointment: a, onClose }: { appointment: Ap
       )}
       <dl className="details card">
         {a.reason ? <div><dt>Reason</dt><dd>{a.reason}</dd></div> : null}
+        {a.visit_address ? <div><dt>Visit address</dt><dd className="pre">{a.visit_address}</dd></div> : null}
         <div><dt>With</dt><dd>{clinicianName ?? 'Anyone'}</dd></div>
         <div><dt>Booked by</dt><dd>{SOURCE_LABEL[a.source]}</dd></div>
         {a.notes ? <div><dt>Note</dt><dd className="pre">{a.notes}</dd></div> : null}

@@ -502,3 +502,16 @@ details > summary { cursor: pointer; min-height: 32px; }
 .go-copy { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
 .go-copy code { word-break: break-all; }
 .steps li + li { margin-top: 8px; }
+
+/* Visit requests from KN Physio Go */
+.request-list { display: grid; gap: 12px; }
+@media (min-width: 900px) { .request-list { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } }
+.request-card { display: grid; gap: 10px; padding: 14px 16px; border-left: 4px solid var(--gold); }
+.request-card .details { margin: 0; }
+.request-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.request-who { display: grid; color: inherit; text-decoration: none; }
+.request-who strong { color: var(--navy); }
+.tag-note { display: inline-block; margin-left: 6px; font-size: 0.8rem; color: var(--navy); background: var(--gold-light); border-radius: 999px; padding: 0 8px; }
+.request-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 16px; color: inherit; text-decoration: none; border-left: 4px solid var(--gold); }
+.preset-list { display: grid; gap: 8px; }
+.chip.chip-wrap { white-space: normal; text-align: left; height: auto; min-height: 44px; padding: 8px 14px; border-radius: 12px; line-height: 1.35; }

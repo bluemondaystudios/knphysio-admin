@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { LetterKind, LetterTextKey, Referrer, ReportLetter } from './types';
+import type { EncounterKind, LetterKind, LetterTextKey, Referrer, ReportLetter, VisitRequest } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -1163,5 +1163,63 @@ export function useCheckIn() {
       void qc.invalidateQueries({ queryKey: ['appointments'] });
       void qc.invalidateQueries({ queryKey: ['encounters'] });
     },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Home visits asked for in KN Physio Go (migration 0013)
+// ---------------------------------------------------------------------------
+
+/** Waiting requests (oldest preferred day first); with `all`, also those answered in the last six months. */
+export function useVisitRequests(all = false) {
+  return useQuery({
+    queryKey: ['visit-requests', all],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('visit_request_list', { p_waiting_only: !all });
+      if (error) throw error;
+      return data as VisitRequest[];
+    },
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+export interface BookRequestInput {
+  requestId: string;
+  startsAt: string;
+  durationMinutes: number;
+  clinicianId: string | null;
+  kind: EncounterKind;
+  reason: string | null;
+  notes: string | null;
+  reply: string | null;
+}
+
+/** Books the request into the diary in one step; returns the new appointment's id. */
+export function useBookVisitRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: BookRequestInput) => {
+      const { data, error } = await requireSupabase().rpc('book_visit_request', {
+        p_request_id: v.requestId, p_starts_at: v.startsAt, p_duration_minutes: v.durationMinutes, p_clinician_id: v.clinicianId,
+        p_kind: v.kind, p_reason: v.reason, p_notes: v.notes, p_reply: v.reply,
+      });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['visit-requests'] });
+      void qc.invalidateQueries({ queryKey: ['appointments'] });
+    },
+  });
+}
+
+export function useDeclineVisitRequest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ requestId, reply }: { requestId: string; reply: string }) => {
+      const { error } = await requireSupabase().rpc('decline_visit_request', { p_request_id: requestId, p_reply: reply });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['visit-requests'] }),
   });
 }

@@ -7,6 +7,7 @@ import { greeting, greetingName } from '../../lib/greeting';
 import { usePatientSearch, useSettings, useTodaysEncounters } from '../../lib/api';
 import { backupDue, daysSinceBackup } from '../../lib/backupReminder';
 import { TodayAppointments } from '../diary/TodayAppointments';
+import { WaitingRequestsCard } from '../requests/VisitRequestsPage';
 import { ageSex, patientName } from '../../lib/patientDisplay';
 
 export function HomePage() {
@@ -42,6 +43,8 @@ export function HomePage() {
         <Link to="/patients" className="btn btn-secondary"><Icon name="users" /> Find patient</Link>
         <Link to="/patients/new" className="btn btn-primary"><Icon name="plus" /> New patient</Link>
       </div>
+
+      <WaitingRequestsCard />
 
       <TodayAppointments />
 

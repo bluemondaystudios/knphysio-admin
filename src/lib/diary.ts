@@ -3,11 +3,11 @@ import { formatDate } from './dates';
 import type { EncounterKind } from './types';
 
 export type AppointmentStatus = 'booked' | 'arrived' | 'seen' | 'no_show' | 'cancelled';
-export type BookingSource = 'phone' | 'whatsapp' | 'email' | 'walk_in' | 'website' | 'other';
+export type BookingSource = 'phone' | 'whatsapp' | 'email' | 'walk_in' | 'website' | 'app' | 'other';
 
 export const STATUS_LABEL: Record<AppointmentStatus, string> = { booked: 'Booked', arrived: 'Arrived', seen: 'Seen', no_show: 'No-show', cancelled: 'Cancelled' };
 export const STATUS_TONE: Record<AppointmentStatus, 'grey' | 'amber' | 'red' | 'green'> = { booked: 'grey', arrived: 'amber', seen: 'green', no_show: 'red', cancelled: 'grey' };
-export const SOURCE_LABEL: Record<BookingSource, string> = { phone: 'Phone', whatsapp: 'WhatsApp', email: 'Email', walk_in: 'Walk-in', website: 'Website', other: 'Other' };
+export const SOURCE_LABEL: Record<BookingSource, string> = { phone: 'Phone', whatsapp: 'WhatsApp', email: 'Email', walk_in: 'Walk-in', website: 'Website', app: 'KN Physio Go', other: 'Other' };
 export const DURATIONS = [15, 30, 45, 60, 90] as const;
 
 const pad = (n: number) => String(n).padStart(2, '0');
