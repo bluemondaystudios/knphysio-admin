@@ -151,6 +151,26 @@ export interface ClinicalRecord {
   measures: OutcomeMeasure[];
   programmes: HomeProgramme[];
   letters: ReportLetter[];
+  /** Pain the patient reported in KN Physio Go, last six months, oldest first (migration 0015) */
+  checkins?: PainCheckin[];
+}
+
+export interface PainCheckin {
+  checked_on: string;
+  pain: number;
+  note: string | null;
+}
+
+/** A patient's latest pain check-in (recent_pain_checkins()) */
+export interface RecentPain {
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  last_on: string;
+  last_pain: number;
+  previous_pain: number | null;
+  checkins: number;
+  last_note: string | null;
 }
 
 export interface AccessLogEntry {

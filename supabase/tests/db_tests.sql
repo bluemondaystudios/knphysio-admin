@@ -716,6 +716,45 @@ select pg_temp.expect_error($q$ select go_log_session((select p1 from go_progs),
 select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
 select pg_temp.expect_error($q$ select go_programmes() $q$, 'isn''t linked');
 
+-- ===== KN Physio Go: progress and pain check-ins =====
+reset role;
+update public.outcome_measures set notes = 'clinician only: query malingering' where patient_id = 'a0000000-0000-0000-0000-000000000001';
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'plans') >= 1 and go_progress()::text like '%Mechanical low back pain%'
+                   and jsonb_array_length(go_progress() -> 'measures') >= 3), 'a patient sees their plans and the scores Kabelo recorded');
+select pg_temp.ok(go_progress()::text not like '%malingering%', 'the clinician''s notes on a score are never shown to the patient');
+select go_pain_checkin(6, 'Stiff in the morning');
+select go_pain_checkin(4, null);
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'checkins') = 1 and (go_progress() -> 'checkins' -> 0 ->> 'pain')::int = 4),
+                  'checking in twice in a day keeps the latest');
+select pg_temp.expect_error($q$ select go_pain_checkin(11) $q$, '0 \(no pain\) to 10');
+select pg_temp.expect_error($q$ select go_pain_checkin(null) $q$, '0 \(no pain\) to 10');
+select pg_temp.expect_error($q$ select * from pain_checkins $q$, 'permission denied');
+select pg_temp.ok(high_pain_count() = 0, 'a patient gets nothing from the clinicians'' count');
+select pg_temp.expect_error($q$ select * from recent_pain_checkins() $q$, 'clinicians only');
+reset role;
+insert into public.pain_checkins (patient_id, checked_on, pain) values ('a0000000-0000-0000-0000-000000000001', current_date - 2, 8);
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b2', 'aal1');
+select go_pain_checkin(9, 'Worse after the drive');
+select pg_temp.ok((select jsonb_array_length(go_progress() -> 'checkins') = 1 and jsonb_array_length(go_progress() -> 'measures') = 0),
+                  'another patient sees only their own check-ins and scores');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok(high_pain_count() = 1, 'Today counts patients whose latest check-in is 7/10 or worse');
+select pg_temp.ok((select last_pain = 4 and previous_pain = 8 and checkins = 2 from recent_pain_checkins() where patient_id = 'a0000000-0000-0000-0000-000000000001')
+                  and (select last_pain = 9 and last_note = 'Worse after the drive' from recent_pain_checkins() where patient_id = 'a0000000-0000-0000-0000-000000000002'),
+                  'the clinician sees each patient''s latest pain and the one before');
+select pg_temp.ok(exists (select 1 from access_log where action = 'view_checkins'), 'looking at check-ins is logged');
+select pg_temp.ok((select jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'checkins') = 2),
+                  'the clinical record has the patient''s check-ins');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok(high_pain_count() = 0, 'reception gets no count');
+select pg_temp.expect_error($q$ select * from recent_pain_checkins() $q$, 'clinicians only');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.expect_error($q$ select go_progress() $q$, 'isn''t linked');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

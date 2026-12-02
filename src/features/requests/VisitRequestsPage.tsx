@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useAppointment, useDeclineVisitRequest, useSettings, useStaffList, useVisitRequests } from '../../lib/api';
+import { useAppointment, useDeclineVisitRequest, useHighPainCount, useSettings, useStaffList, useVisitRequests } from '../../lib/api';
+import { useStaff } from '../auth/StaffContext';
+import { canSeeClinical } from '../../lib/roles';
 import { friendlyError } from '../../lib/supabase';
 import { formatDate } from '../../lib/dates';
 import { dateOf, dayLabel, timeOf } from '../../lib/diary';
@@ -202,6 +204,24 @@ export function WaitingRequestsCard() {
       <span className="list-main">
         <strong>{n === 1 ? '1 home visit request' : `${n} home visit requests`} to answer</strong>
         <span className="muted small">{n === 1 ? `${next.patient_name}: ${preferredText(next)}` : `Earliest: ${next.patient_name}, ${preferredText(next)}`}</span>
+      </span>
+      <Icon name="chevron" className="muted" />
+    </Link>
+  );
+}
+
+/** For clinicians on Today: how many patients reported high pain in KN Physio Go (a number only; names on Check-ins). */
+export function HighPainCard() {
+  const staff = useStaff();
+  const q = useHighPainCount(canSeeClinical(staff));
+  const n = q.data ?? 0;
+  if (!n) return null;
+  return (
+    <Link to="/check-ins" className="card request-banner high-pain-banner">
+      <span className="list-icon"><Icon name="alert" /></span>
+      <span className="list-main">
+        <strong>{n === 1 ? '1 patient' : `${n} patients`} reported high pain (7/10 or more)</strong>
+        <span className="muted small">In KN Physio Go, in the last 3 days. Open Check-ins to see who.</span>
       </span>
       <Icon name="chevron" className="muted" />
     </Link>

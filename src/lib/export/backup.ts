@@ -23,6 +23,7 @@ export interface RestrictedData {
   home_programme_items?: Record<string, unknown>[] | null;
   report_letters?: Record<string, unknown>[] | null;
   exercise_sessions?: Record<string, unknown>[] | null;
+  pain_checkins?: Record<string, unknown>[] | null;
 }
 
 export interface BackupData {
@@ -52,6 +53,7 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
     counts.home_programme_items = data.restricted.home_programme_items?.length ?? 0;
     counts.report_letters = data.restricted.report_letters?.length ?? 0;
     counts.exercise_sessions = data.restricted.exercise_sessions?.length ?? 0;
+    counts.pain_checkins = data.restricted.pain_checkins?.length ?? 0;
   }
   const json = {
     format: 'knphysio-records-backup', version: 1, generated_at: meta.generatedAt.toISOString(), app_version: meta.appVersion,
@@ -65,6 +67,7 @@ export function backupEntries(root: string, data: BackupData, deps: BackupDeps, 
         home_programmes: data.restricted.home_programmes ?? [], home_programme_items: data.restricted.home_programme_items ?? [],
         report_letters: data.restricted.report_letters ?? [],
         exercise_sessions: data.restricted.exercise_sessions ?? [],
+        pain_checkins: data.restricted.pain_checkins ?? [],
       } : {}),
     },
   };

@@ -129,7 +129,7 @@ export function ClinicalRecordPage() {
         </dl>
       </section>
 
-      <TreatmentSection patientId={p.id} patientReferrer={p.referrer_id ?? null} plans={record.data.plans ?? []} measures={record.data.measures ?? []} />
+      <TreatmentSection patientId={p.id} patientReferrer={p.referrer_id ?? null} plans={record.data.plans ?? []} measures={record.data.measures ?? []} checkins={record.data.checkins ?? []} />
 
       <ProgrammesSection patient={p} programmes={record.data.programmes ?? []} />
 

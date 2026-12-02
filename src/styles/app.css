@@ -525,3 +525,7 @@ details > summary { cursor: pointer; min-height: 32px; }
 .session-strip li.feel-hard { border-color: #b7791f; background: #b7791f; }
 .session-strip li.feel-easy { border-color: var(--gold); background: var(--gold); }
 .session-notes li + li { margin-top: 2px; }
+.high-pain-banner { border-left-color: #c53030; }
+.high-pain-banner .list-icon { color: #c53030; }
+.checkins-block { display: grid; gap: 6px; margin-bottom: 12px; }
+.section-title { margin: 8px 0 0; }

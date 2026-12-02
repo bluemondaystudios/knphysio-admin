@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../../ui/Icon';
 const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean; phoneOnly?: boolean; clinicianOnly?: boolean }[] = [
   { label: 'Visit requests', icon: 'calendar', hint: 'Home visits patients asked for in KN Physio Go', to: '/requests' },
   { label: 'Billing', icon: 'invoice', hint: 'Invoices, payments and medical aid claims', to: '/billing', phoneOnly: true },
-  { label: 'Home exercise check-ins', icon: 'chart', hint: 'Who keeps up with their exercises in KN Physio Go (clinicians)', to: '/check-ins', clinicianOnly: true },
+  { label: 'Check-ins', icon: 'chart', hint: 'Pain and home exercises patients reported in KN Physio Go (clinicians)', to: '/check-ins', clinicianOnly: true },
   { label: 'Exercise library', icon: 'person', hint: 'Exercises for home programmes (clinicians)', to: '/exercises', clinicianOnly: true },
   { label: 'Referring practitioners', icon: 'users', hint: 'Doctors who send patients, for referrals and letters', to: '/referrers' },
   { label: 'Settings', icon: 'settings', hint: 'Practice, bank, VAT and ICD-10 list', to: '/settings' },

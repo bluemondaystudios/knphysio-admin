@@ -39,6 +39,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     patient_accounts: [],
     visit_requests: [],
     exercise_sessions: [],
+    pain_checkins: [],
     report_letters: [],
     home_programmes: [],
     home_programme_items: [],
@@ -259,6 +260,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         home_programme_items: clin ? db.home_programme_items : null,
         report_letters: clin ? db.report_letters : null,
         exercise_sessions: clin ? db.exercise_sessions : null,
+        pain_checkins: clin ? db.pain_checkins : null,
       };
     },
     check_in_appointment: ({ p_appointment_id }) => {
@@ -309,7 +311,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         .map((hp) => ({ ...hp, items: db.home_programme_items.filter((i) => i.programme_id === hp.id).sort((a, b) => a.position - b.position),
           sessions: db.exercise_sessions.filter((x) => x.programme_id === hp.id).sort((a, b) => b.done_on.localeCompare(a.done_on)).map(({ done_on, feeling, note }) => ({ done_on, feeling, note })) }));
       const letters = db.report_letters.filter((l) => l.patient_id === p_patient_id).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters };
+      const checkins = db.pain_checkins.filter((c) => c.patient_id === p_patient_id).sort((a, b) => a.checked_on.localeCompare(b.checked_on)).map(({ checked_on, pain, note }) => ({ checked_on, pain, note }));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes, plans, measures, programmes, letters, checkins };
     },
     save_plan: ({ p_id, p_patient_id, p_condition, p_icd10_codes, p_goals, p_planned_sessions, p_started_on, p_referrer_id }) => {
       clinicianOnly();
@@ -445,6 +448,25 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       const row = { user_id: uid, patient_id: p_patient_id, login: String(p_login).trim(), login_email: email, must_change_password: true, active: true, created_at: now(), last_seen_at: null };
       db.patient_accounts.push(row);
       return [{ login: row.login, login_email: email, active: true, must_change_password: true }];
+    },
+    recent_pain_checkins: ({ p_days }) => {
+      clinicianOnly();
+      log(null, 'view_checkins');
+      const since = (() => { const d = new Date(); d.setDate(d.getDate() - (p_days ?? 14)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+      return db.patients.map((p) => {
+        const cs = db.pain_checkins.filter((c) => c.patient_id === p.id).sort((a, b) => b.checked_on.localeCompare(a.checked_on));
+        if (!cs.length || cs[0].checked_on <= since) return null;
+        return { patient_id: p.id, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no, last_on: cs[0].checked_on, last_pain: cs[0].pain,
+          previous_pain: cs[1]?.pain ?? null, checkins: cs.filter((c) => c.checked_on > since).length, last_note: cs[0].note };
+      }).filter(Boolean).sort((a, b) => b.last_pain - a.last_pain);
+    },
+    high_pain_count: () => {
+      if (me.role !== 'clinician') return 0;
+      const since = (() => { const d = new Date(); d.setDate(d.getDate() - 3); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+      return db.patients.filter((p) => {
+        const last = db.pain_checkins.filter((c) => c.patient_id === p.id).sort((a, b) => b.checked_on.localeCompare(a.checked_on))[0];
+        return last && last.checked_on > since && last.pain >= 7;
+      }).length;
     },
     programme_adherence: () => {
       clinicianOnly();
@@ -748,7 +770,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     const hp = db.home_programmes.find((x) => x.id === programme_id);
     db.exercise_sessions.push({ id: uuid(), programme_id, patient_id: hp.patient_id, done_on, feeling, note, created_at: now() });
   };
-  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession };
+  /** The patient checks in with their pain in KN Physio Go (go_pain_checkin()) */
+  const addCheckin = (patient_id, checked_on, pain, note = null) => { db.pain_checkins.push({ id: uuid(), patient_id, checked_on, pain, note, created_at: now() }); };
+  return { handle, db, storage, setUser, addLogin, addVisitRequest, addSession, addCheckin };
 }
 
 module.exports = { createFakeSupabase };

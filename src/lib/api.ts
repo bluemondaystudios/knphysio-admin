@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { EncounterKind, LetterKind, LetterTextKey, ProgrammeAdherence, Referrer, ReportLetter, VisitRequest } from './types';
+import type { EncounterKind, LetterKind, LetterTextKey, ProgrammeAdherence, RecentPain, Referrer, ReportLetter, VisitRequest } from './types';
 import type { Exercise, HomeProgramme, MeasureInput, PlanStatus, ProgrammeItem, TreatmentPlan } from './types';
 import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
@@ -1235,5 +1235,33 @@ export function useProgrammeAdherence() {
     },
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+  });
+}
+
+/** Each patient's latest pain check-in from KN Physio Go (clinicians; every load is logged). */
+export function useRecentPain(days = 14) {
+  return useQuery({
+    queryKey: ['recent-pain', days],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('recent_pain_checkins', { p_days: days });
+      if (error) throw error;
+      return data as RecentPain[];
+    },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** How many patients reported 7/10 or worse in the last 3 days: a number only (nothing logged, no names). */
+export function useHighPainCount(enabled: boolean) {
+  return useQuery({
+    queryKey: ['high-pain-count'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('high_pain_count');
+      if (error) throw error;
+      return (data as number) ?? 0;
+    },
+    refetchInterval: 10 * 60_000,
   });
 }

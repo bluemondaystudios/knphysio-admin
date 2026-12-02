@@ -17,6 +17,8 @@ import { Icon } from '../../ui/Icon';
 import { EmptyState } from '../../ui/EmptyState';
 import { Icd10Picker } from '../../ui/Icd10Picker';
 import { ProgressChart } from './ProgressChart';
+import { checkinSeries } from '../../lib/painCheckins';
+import type { PainCheckin } from '../../lib/types';
 import { ReferrerPicker, referrerLabel } from '../referrals/ReferrersPage';
 import { useReferrers } from '../../lib/api';
 
@@ -280,7 +282,21 @@ function ScoresTable({ measures, patientId }: { measures: OutcomeMeasure[]; pati
   );
 }
 
-export function TreatmentSection({ patientId, patientReferrer, plans, measures }: { patientId: string; patientReferrer: string | null; plans: TreatmentPlan[]; measures: OutcomeMeasure[] }) {
+function CheckinsBlock({ checkins }: { checkins: PainCheckin[] }) {
+  const notes = [...checkins].filter((c) => c.note).reverse().slice(0, 3);
+  return (
+    <div className="checkins-block">
+      <ProgressChart series={checkinSeries(checkins)} />
+      {notes.length ? (
+        <ul className="plain-list small session-notes">
+          {notes.map((c) => <li key={c.checked_on}><span className="muted">{formatDate(c.checked_on)} ({c.pain}/10):</span> “{c.note}”</li>)}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+export function TreatmentSection({ patientId, patientReferrer, plans, measures, checkins = [] }: { patientId: string; patientReferrer: string | null; plans: TreatmentPlan[]; measures: OutcomeMeasure[]; checkins?: PainCheckin[] }) {
   const [sheet, setSheet] = useState<null | { kind: 'new' } | { kind: 'edit'; plan: TreatmentPlan } | { kind: 'end'; plan: TreatmentPlan } | { kind: 'scores' }>(null);
   const [showEnded, setShowEnded] = useState(false);
   const active = plans.filter((p) => p.status === 'active');
@@ -324,6 +340,7 @@ export function TreatmentSection({ patientId, patientReferrer, plans, measures }
           <h2>Progress</h2>
           <button type="button" className="btn btn-link" onClick={() => setSheet({ kind: 'scores' })}>+ Add scores</button>
         </div>
+        {checkins.length ? <CheckinsBlock checkins={checkins} /> : null}
         {series.length === 0 ? (
           <EmptyState icon="chart" title="No scores yet">Record pain, range of motion and functional scores with <strong>+ Add scores</strong>. Each one is charted over time here.</EmptyState>
         ) : (

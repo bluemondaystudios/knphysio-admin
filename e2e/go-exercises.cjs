@@ -1,4 +1,5 @@
-// KN Physio Go phase 2, from the admin app: what patients ticked off on the clinical record, and Home exercise check-ins.
+// KN Physio Go phases 2 and 3, from the admin app: home exercise ticks and pain check-ins on the clinical record,
+// on Check-ins, and the high-pain card on Today.
 //   VITE_SUPABASE_URL=https://fake.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=test npm run build
 //   npx vite preview --port 4173 &
 //   node e2e/go-exercises.cjs
@@ -78,6 +79,16 @@ function seedProgramme(fake, patientId, title) {
   }
   for (const n of [0, 1, 2, 4, 5]) fake.addSession(p1, ymd(n), n === 1 ? 'hard' : 'ok', n === 1 ? 'Sore on the left after the bridges' : null);
   fake.addSession(p2, ymd(6), 'easy');
+  fake.addCheckin(thabo, ymd(5), 8, 'Bad night');
+  fake.addCheckin(thabo, ymd(2), 6, null);
+  fake.addCheckin(thabo, ymd(0), 4, 'Much easier to get up');
+  fake.addCheckin(lerato, ymd(1), 8, 'Knee swollen after the stairs');
+
+  await page.goto(BASE + '#/');
+  await page.reload();
+  await page.getByText('1 patient reported high pain (7/10 or more)').waitFor();
+  check(!fake.db.access_log.some((l) => l.action === 'view_checkins'), 'Today shows how many reported high pain, without opening anyone’s record');
+  await page.screenshot({ path: `${OUT}/go-ex-00-today.png` });
 
   await page.goto(BASE + `#/patients/${thabo}/clinical`);
   await page.reload();
@@ -85,16 +96,24 @@ function seedProgramme(fake, patientId, title) {
   check((await page.getByText('Done 5 of the last 7 days · last today · felt hard once').count()) === 1, 'the clinical record sums up what the patient ticked off');
   check((await page.locator('.session-strip li.is-done').count()) === 5, 'the last 14 days as dots');
   check((await page.getByText('“Sore on the left after the bridges”').count()) === 1, 'the patient’s comments show');
+  check((await page.getByText('Pain reported in KN Physio Go').count()) === 1, 'the pain check-ins are charted on the clinical record');
+  check((await page.getByText('“Much easier to get up”').count()) === 1, 'with the patient’s comments');
+  await page.locator('.checkins-block').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${OUT}/go-ex-01b-pain.png` });
   await page.locator('.session-block').scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/go-ex-01-record.png` });
 
   await page.goto(BASE + '#/more');
-  await page.getByRole('link', { name: /Home exercise check-ins/ }).click();
-  await page.getByRole('heading', { name: 'Using KN Physio Go (2)' }).waitFor();
-  const rows = page.locator('section', { has: page.getByRole('heading', { name: 'Using KN Physio Go (2)' }) }).locator('.list-row');
+  await page.getByRole('link', { name: /^Check-ins/ }).click();
+  await page.getByRole('heading', { name: 'Home exercises (2)' }).waitFor();
+  const painRows = page.locator('section', { has: page.getByRole('heading', { name: /^Pain, last 14 days/ }) }).locator('.list-row');
+  check((await painRows.count()) === 2 && (await painRows.first().innerText()).includes('Lerato Dlamini'), 'pain check-ins, worst first');
+  check((await painRows.nth(1).getByText(/4\/10, down from 6/).count()) === 1, 'with the change since last time');
+  check(fake.db.access_log.some((l) => l.action === 'view_checkins'), 'opening the pain check-ins is logged');
+  const rows = page.locator('section', { has: page.getByRole('heading', { name: 'Home exercises (2)' }) }).locator('.list-row');
   check((await rows.first().innerText()).includes('Lerato Dlamini'), 'least done first');
   check((await rows.first().getByText('1/7').count()) === 1 && (await rows.nth(1).getByText('5/7').count()) === 1, 'each shows days done this week');
-  check((await page.getByRole('heading', { name: 'Not on KN Physio Go (1)' }).count()) === 1, 'patients without the app are listed apart');
+  check((await page.getByRole('heading', { name: 'Exercises, not on KN Physio Go (1)' }).count()) === 1, 'patients without the app are listed apart');
   check(fake.db.access_log.some((l) => l.action === 'view_adherence'), 'opening the list is logged');
   await page.screenshot({ path: `${OUT}/go-ex-02-check-ins.png`, fullPage: true });
   await rows.nth(1).click();
@@ -107,7 +126,7 @@ function seedProgramme(fake, patientId, title) {
   const rec = await open(browser, 'reception', { width: 1366, height: 768 });
   await rec.page.goto(BASE + '#/more');
   await rec.page.getByRole('heading', { name: 'More' }).waitFor();
-  check((await rec.page.getByRole('link', { name: /Home exercise check-ins/ }).count()) === 0, 'reception doesn’t get the check-ins list');
+  check((await rec.page.getByRole('link', { name: /^Check-ins/ }).count()) === 0, 'reception doesn’t get the check-ins list');
   await rec.page.goto(BASE + '#/check-ins');
   await rec.page.getByRole('heading', { name: 'More' }).waitFor();
   check(!rec.fake.db.access_log.some((l) => l.action === 'view_adherence'), 'and can’t open it by its address');
