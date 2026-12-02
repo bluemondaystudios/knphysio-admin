@@ -26,3 +26,11 @@ export function temporaryPassword(random: () => number = Math.random): string {
 export function goWelcomeText(o: { firstName: string; login: string; password: string; practiceName: string }): string {
   return `Hi ${o.firstName}, welcome to KN Physio Go, ${o.practiceName}'s app for your home visits and exercises. Open ${GO_APP_URL} and sign in with ${o.login} and the temporary password ${o.password}. You'll choose your own password straight away.`;
 }
+
+/** The WhatsApp message after a password reset. */
+export function goResetText(o: { firstName: string; login: string; password: string }): string {
+  return `Hi ${o.firstName}, here's a new temporary password for KN Physio Go: ${o.password} (sign in at ${GO_APP_URL} with ${o.login}). You'll choose your own password straight away.`;
+}
+
+/** What to show when the go-login helper (Supabase Edge Function) isn't there yet. */
+export const GO_HELPER_MISSING = "The login helper isn't set up in Supabase yet, so this can't be done from here. Create the login yourself in Supabase (steps below), or ask the developer to set up the helper.";

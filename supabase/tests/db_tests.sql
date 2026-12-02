@@ -806,6 +806,19 @@ select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
 select pg_temp.ok(not exists (select 1 from payment_proof_list(false)) and (select count(*) from payment_proofs) = 0, 'a stranger sees no proofs');
 select pg_temp.expect_error($q$ select go_invoices() $q$, 'isn''t linked');
 
+-- ===== KN Physio Go: password reset from the admin app =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select require_new_password('a0000000-0000-0000-0000-000000000001') $q$, 'only an admin');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.expect_error($q$ select require_new_password('a0000000-0000-0000-0000-000000000001') $q$, 'only an admin');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select require_new_password('a0000000-0000-0000-0000-000000000001');
+select pg_temp.ok((select must_change_password from patient_account_status('a0000000-0000-0000-0000-000000000001')), 'after a reset the patient must choose a new password');
+select pg_temp.expect_error($q$ select require_new_password('a0000000-0000-0000-0000-000000000003') $q$, 'no KN Physio Go login');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.ok((go_me() ->> 'must_change_password')::boolean, 'the app asks the patient for a new password');
+select go_password_changed();
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

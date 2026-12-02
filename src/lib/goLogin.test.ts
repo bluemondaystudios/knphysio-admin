@@ -18,3 +18,11 @@ describe('KN Physio Go logins', () => {
       .toContain('sign in with 082 123 4567 and the temporary password abcd-2345-efgh');
   });
 });
+
+describe('reset message', () => {
+  it('gives the new temporary password and where to sign in', async () => {
+    const { goResetText } = await import('./goLogin');
+    expect(goResetText({ firstName: 'Thabo', login: '082 123 4567', password: 'abcd-2345-efgh' }))
+      .toBe("Hi Thabo, here's a new temporary password for KN Physio Go: abcd-2345-efgh (sign in at https://app.knphysio.online with 082 123 4567). You'll choose your own password straight away.");
+  });
+});
