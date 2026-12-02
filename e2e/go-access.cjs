@@ -68,12 +68,22 @@ async function startVisit(page, reason) {
     const { ctx, page, fake, errors } = await open(browser, 'doctor', { width: 390, height: 844 });
     const pid = await newPatient(page, 'Lerato', 'Dlamini', '073 000 0003');
     await page.getByRole('button', { name: 'Create login for Lerato' }).click();
-    await page.getByText('Login created and linked.').waitFor();
+    await page.getByText('Sign-in details ready.').waitFor();
     check(fake.db.patient_accounts.some((a) => a.patient_id === pid && a.must_change_password), 'one tap creates the login and links it');
     check((await page.getByText('test-2345-pass').count()) === 1 && (await page.getByText('Not signed in yet').count()) === 1, 'the temporary password is shown once, and the status updates');
     const wa1 = decodeURIComponent(await page.getByRole('link', { name: 'Send sign-in details on WhatsApp' }).getAttribute('href'));
     check(wa1.startsWith('https://wa.me/27730000003?text=Hi Lerato, welcome to KN Physio Go') && wa1.includes('temporary password test-2345-pass'), 'the details go on WhatsApp');
     await page.screenshot({ path: `${OUT}/go-admin-03-created.png`, fullPage: true });
+    await page.getByRole('link', { name: 'Send sign-in details on WhatsApp' }).click();
+    await page.getByText('Marked as sent.').waitFor();
+    check(!!fake.db.patient_accounts.find((a) => a.patient_id === pid).details_sent_at, 'opening the WhatsApp message records that the details were sent');
+    await page.reload();
+    await page.getByText(/details sent/).waitFor();
+    check((await page.getByRole('button', { name: 'Send sign-in details again' }).count()) === 1, 'later, on any device, the details can be sent again');
+    await page.getByRole('button', { name: 'Send sign-in details again' }).click();
+    await page.getByText('Sign-in details ready.').waitFor();
+    check((await page.getByText('rset-6789-word').count()) === 1, 'sending again makes a new temporary password');
+    await page.screenshot({ path: `${OUT}/go-admin-03b-send-again.png`, fullPage: true });
     fake.db.patient_accounts.find((a) => a.patient_id === pid).must_change_password = false;
     await page.reload();
     await page.getByText('Using the app').waitFor();
@@ -94,6 +104,53 @@ async function startVisit(page, reason) {
     check(fake.db.patient_accounts.some((a) => a.patient_id === sipho), 'and it can be linked from there');
     check(errors.length === 0, `no page errors (${errors.join('; ')})`);
     await ctx.close();
+  }
+
+  console.log('KN Physio Go access list');
+  {
+    const { ctx, page, fake, errors } = await open(browser, 'doctor', { width: 390, height: 844 });
+    const a = await newPatient(page, 'Anele', 'Zulu', '060 111 2222');
+    const b = await newPatient(page, 'Bongani', 'Khumalo', '061 333 4444');
+    const c = await newPatient(page, 'Carla', 'Mokoena', '062 555 6666');
+    await newPatient(page, 'Dineo', 'Sithole', '063 777 8888');
+    const t = new Date().toISOString();
+    fake.db.patient_accounts.push(
+      { user_id: 'ua', patient_id: a, login: '060 111 2222', login_email: '27601112222@phone.knphysio.online', must_change_password: true, active: true, created_at: t, last_seen_at: null, details_sent_at: null },
+      { user_id: 'ub', patient_id: b, login: '061 333 4444', login_email: '27613334444@phone.knphysio.online', must_change_password: true, active: true, created_at: t, last_seen_at: null, details_sent_at: t },
+      { user_id: 'uc', patient_id: c, login: '062 555 6666', login_email: '27625556666@phone.knphysio.online', must_change_password: false, active: true, created_at: t, last_seen_at: t, details_sent_at: t },
+    );
+    await page.goto(BASE + '#/');
+    await page.reload();
+    await page.getByText('1 patient needs their KN Physio Go sign-in details').waitFor();
+    check(true, 'Today says who still needs their details');
+    await page.getByText('1 patient needs their KN Physio Go sign-in details').click();
+    await page.getByRole('heading', { name: 'KN Physio Go access' }).waitFor();
+    check((await page.getByRole('heading', { name: 'Sign-in details to send (1)' }).count()) === 1
+      && (await page.getByRole('heading', { name: 'Sent, not signed in yet (1)' }).count()) === 1
+      && (await page.getByRole('heading', { name: 'Using the app (1)' }).count()) === 1
+      && (await page.getByRole('heading', { name: 'No login yet (1)' }).count()) === 1, 'everyone is grouped by where they are');
+    await page.screenshot({ path: `${OUT}/go-admin-05-list.png`, fullPage: true });
+    await page.locator('.go-row', { hasText: 'Anele Zulu' }).getByRole('button', { name: 'Send sign-in details' }).click();
+    await page.getByRole('heading', { name: 'Ready to send' }).waitFor();
+    await page.locator('.go-row-fresh', { hasText: 'Anele Zulu' }).getByRole('link', { name: 'Send sign-in details on WhatsApp' }).click();
+    await page.getByText('Marked as sent.').waitFor();
+    check(!!fake.db.patient_accounts.find((x) => x.patient_id === a).details_sent_at, 'sent from the list');
+    await page.locator('.go-row', { hasText: 'Dineo Sithole' }).getByRole('button', { name: 'Create login' }).click();
+    await page.locator('.go-row-fresh', { hasText: 'Dineo Sithole' }).getByText('test-2345-pass').waitFor();
+    check(fake.db.patient_accounts.length === 4, 'a login can be created straight from the list');
+    await page.getByLabel('Find a patient without a login').fill('nobody');
+    check((await page.getByText('No patient without a login matches.').count()) === 1, 'the no-login list can be searched');
+    await page.screenshot({ path: `${OUT}/go-admin-06-list-sent.png`, fullPage: true });
+    await page.goto(BASE + '#/settings');
+    await page.getByRole('link', { name: /KN Physio Go access/ }).waitFor();
+    check(true, 'Settings links to it');
+    check(errors.length === 0, `no page errors (${errors.join('; ')})`);
+    await ctx.close();
+    const rec = await open(browser, 'reception', { width: 390, height: 844 });
+    await rec.page.goto(BASE + '#/more');
+    await rec.page.getByRole('heading', { name: 'More' }).waitFor();
+    check((await rec.page.getByRole('link', { name: /KN Physio Go access/ }).count()) === 0, 'only admins get the access list');
+    await rec.ctx.close();
   }
 
   console.log('admin, phone, helper not set up yet');

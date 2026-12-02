@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { useCreateGoLogin, useGoAccount, useLinkGoAccount, useResetGoPassword, useSetGoAccountActive, useSettings, type GoLoginResult } from '../../lib/api';
+import { Link } from 'react-router';
+import { useGoAccount, useLinkGoAccount, useResetGoPassword, useSetGoAccountActive, type GoLoginResult } from '../../lib/api';
 import { friendlyError } from '../../lib/supabase';
 import { formatDateTime } from '../../lib/dates';
 import { attempt } from '../../lib/attempt';
 import { useOnline } from '../../lib/useOnline';
-import { GO_APP_URL, GO_HELPER_MISSING, goLoginEmail, goResetText, goWelcomeText, temporaryPassword } from '../../lib/goLogin';
-import { whatsAppLink } from '../../lib/whatsapp';
+import { GO_APP_URL, GO_HELPER_MISSING, goLoginEmail, temporaryPassword } from '../../lib/goLogin';
 import type { Patient } from '../../lib/types';
 import { useStaff } from '../auth/StaffContext';
-import { Icon } from '../../ui/Icon';
+import { CreateLoginButton, NewDetails, SendDetailsButton, type GoPerson } from './GoSendDetails';
 
 const SUPABASE_USERS = 'https://supabase.com/dashboard/project/zgaolfrbyjciaoawulxm/auth/users';
 
@@ -22,68 +22,36 @@ function Copy({ text, label }: { text: string; label: string }) {
   );
 }
 
-/** The new sign-in details, shown once after creating a login or resetting the password. */
-function NewDetails({ patient, login, result, kind }: { patient: Patient; login: string; result: GoLoginResult; kind: 'created' | 'reset' }) {
-  const settings = useSettings();
-  const firstName = patient.preferred_name || patient.first_name;
-  const text = kind === 'created'
-    ? goWelcomeText({ firstName, login, password: result.temporary_password, practiceName: settings.data?.practice_name ?? 'KN Physio' })
-    : goResetText({ firstName, login, password: result.temporary_password });
-  return (
-    <div className="go-new" role="status">
-      <p className="small"><strong>{kind === 'created' ? 'Login created and linked.' : 'New temporary password set.'}</strong> Send it to {firstName} now: it isn't shown again.</p>
-      <div className="go-copy"><span>Signs in with: <code>{login}</code></span></div>
-      <div className="go-copy"><span>Temporary password: <code>{result.temporary_password}</code></span><Copy text={result.temporary_password} label="temporary password" /></div>
-      <a className="btn btn-primary btn-sm" href={whatsAppLink(patient.phone, text)} target="_blank" rel="noopener noreferrer">
-        <Icon name="chat" size={18} /> {kind === 'created' ? 'Send sign-in details on WhatsApp' : 'Send new password on WhatsApp'}
-      </a>
-    </div>
-  );
-}
-
 /** On the patient page: the patient's access to KN Physio Go, their own app. */
 export function GoAccessSection({ patient }: { patient: Patient }) {
   const staff = useStaff();
   const online = useOnline();
   const q = useGoAccount(patient.id);
-  const create = useCreateGoLogin();
   const reset = useResetGoPassword();
   const link = useLinkGoAccount();
   const setActive = useSetGoAccountActive();
-  const settings = useSettings();
   const [login, setLogin] = useState(patient.phone ?? patient.email ?? '');
   const [password] = useState(() => temporaryPassword());
-  const [fresh, setFresh] = useState<{ kind: 'created' | 'reset'; login: string; result: GoLoginResult } | null>(null);
-  const [justLinked, setJustLinked] = useState(false);
+  // Details made in this visit to the page (temporary passwords are never stored, so they're shown once)
+  const [fresh, setFresh] = useState<{ kind: 'welcome' | 'reset'; login: string; result: GoLoginResult } | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const isAdmin = !!staff?.is_admin;
   const account = q.data;
   const email = goLoginEmail(login);
-  const welcome = goWelcomeText({ firstName: patient.preferred_name || patient.first_name, login: login.trim(), password, practiceName: settings.data?.practice_name ?? 'KN Physio' });
-
-  async function createLogin() {
-    const typed = login.trim();
-    try {
-      const result = await create.mutateAsync({ patientId: patient.id, login: typed });
-      setFresh({ kind: 'created', login: typed, result });
-    } catch (e) {
-      // Shown from create.error; an existing login or a missing helper opens the manual steps
-      const err = e as Error & { status?: number };
-      if (err.status === 409 || err.message === GO_HELPER_MISSING) setManualOpen(true);
-    }
-  }
+  const person: GoPerson = { patientId: patient.id, firstName: patient.preferred_name || patient.first_name, phone: patient.phone };
+  const manualResult: GoLoginResult = { login_email: email ?? '', temporary_password: password };
 
   async function resetPassword() {
     if (!account || !window.confirm(`Give ${patient.first_name} a new temporary password? Their old password stops working, and they'll choose their own when they sign in.`)) return;
-    await attempt(async () => {
-      const result = await reset.mutateAsync({ patientId: patient.id });
-      setFresh({ kind: 'reset', login: account.login, result });
-    });
+    await attempt(async () => setFresh({ kind: 'reset', login: account.login, result: await reset.mutateAsync({ patientId: patient.id }) }));
   }
 
   return (
     <section className="section">
-      <h2>KN Physio Go</h2>
+      <div className="section-head">
+        <h2>KN Physio Go</h2>
+        {isAdmin ? <Link className="btn btn-link" to="/go-access">All patients</Link> : null}
+      </div>
       {q.isError ? <p className="alert alert-error">{friendlyError(q.error)}</p> : null}
       {account ? (
         <div className="card go-card">
@@ -93,14 +61,19 @@ export function GoAccessSection({ patient }: { patient: Patient }) {
               {!account.active ? 'No access' : account.must_change_password ? 'Not signed in yet' : 'Using the app'}
             </span>
           </div>
-          <p className="muted small">{account.last_seen_at ? `Last opened ${formatDateTime(account.last_seen_at)}` : 'Hasn’t opened the app yet'} · login {account.login_email}</p>
-          {fresh ? <NewDetails patient={patient} login={fresh.login} result={fresh.result} kind={fresh.kind} /> : null}
-          {justLinked && !fresh ? (
-            <a className="btn btn-primary btn-sm" href={whatsAppLink(patient.phone, welcome)} target="_blank" rel="noopener noreferrer"><Icon name="chat" size={18} /> Send sign-in details on WhatsApp</a>
+          <p className="muted small">
+            {account.last_seen_at ? `Last opened ${formatDateTime(account.last_seen_at)}` : 'Hasn’t opened the app yet'}
+            {account.active && account.must_change_password ? ` · ${account.details_sent_at ? `details sent ${formatDateTime(account.details_sent_at)}` : 'sign-in details not sent yet'}` : ''}
+            {' · login '}{account.login_email}
+          </p>
+          {fresh ? <NewDetails person={person} login={fresh.login} result={fresh.result} kind={fresh.kind} /> : null}
+          {isAdmin && account.active && account.must_change_password && !fresh ? (
+            <SendDetailsButton person={person} sentBefore={!!account.details_sent_at} block
+              onResult={(result) => setFresh({ kind: 'welcome', login: account.login, result })} />
           ) : null}
           {isAdmin ? (
             <div className="note-actions">
-              {account.active ? (
+              {account.active && !account.must_change_password ? (
                 <button type="button" className="btn btn-secondary btn-sm" disabled={!online || reset.isPending} onClick={() => void resetPassword()}>
                   {reset.isPending ? 'Resetting…' : 'Reset password'}
                 </button>
@@ -120,10 +93,9 @@ export function GoAccessSection({ patient }: { patient: Patient }) {
             <p className="small">Give {patient.first_name} their own app for home visits and exercises at <strong>{GO_APP_URL.replace('https://', '')}</strong>.</p>
             <label htmlFor="go-login" className="small">Their login: cellphone number (or email)</label>
             <input id="go-login" className="input" inputMode="tel" autoComplete="off" value={login} onChange={(e) => setLogin(e.target.value)} />
-            <button type="button" className="btn btn-primary btn-block" disabled={!online || !email || create.isPending} onClick={() => void createLogin()}>
-              {create.isPending ? 'Creating…' : `Create login for ${patient.first_name}`}
-            </button>
-            {create.isError ? <p className="alert alert-error small" role="alert">{create.error.message}</p> : null}
+            <CreateLoginButton person={person} login={login} block
+              onResult={(result) => setFresh({ kind: 'welcome', login: login.trim(), result })}
+              onError={(e) => { if (e.status === 409 || e.message === GO_HELPER_MISSING) setManualOpen(true); }} />
             <p className="muted small">This creates the login with a temporary password and links it to {patient.first_name}'s file. They choose their own password the first time they sign in, and only ever see their own visits, exercises and invoices.</p>
 
             <details className="go-manual" open={manualOpen} onToggle={(e) => setManualOpen((e.target as HTMLDetailsElement).open)}>
@@ -138,7 +110,7 @@ export function GoAccessSection({ patient }: { patient: Patient }) {
                 <li>Then link it here:</li>
               </ol>
               <button type="button" className="btn btn-secondary btn-block" disabled={!online || !email || link.isPending}
-                onClick={async () => { if (await attempt(() => link.mutateAsync({ patientId: patient.id, login: login.trim() }))) setJustLinked(true); }}>
+                onClick={async () => { if (await attempt(() => link.mutateAsync({ patientId: patient.id, login: login.trim() }))) setFresh({ kind: 'welcome', login: login.trim(), result: manualResult }); }}>
                 Link login to {patient.first_name}
               </button>
               {link.isError ? <p className="alert alert-error small" role="alert">{friendlyError(link.error)}</p> : null}

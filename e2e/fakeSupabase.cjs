@@ -436,7 +436,7 @@ function createFakeSupabase({ today, as = 'doctor', goHelper = true }) {
       return l.last_sent_at;
     },
     patient_account_status: ({ p_patient_id }) => db.patient_accounts.filter((a) => a.patient_id === p_patient_id)
-      .map((a) => ({ login: a.login, login_email: a.login_email, active: a.active, must_change_password: a.must_change_password, created_at: a.created_at, last_seen_at: a.last_seen_at })),
+      .map((a) => ({ login: a.login, login_email: a.login_email, active: a.active, must_change_password: a.must_change_password, created_at: a.created_at, last_seen_at: a.last_seen_at, details_sent_at: a.details_sent_at ?? null })),
     link_patient_account: ({ p_patient_id, p_login }) => {
       if (!me.is_admin) throw new DbError('Not allowed: only an admin can give a patient access to KN Physio Go');
       const v = String(p_login ?? '').trim().toLowerCase();
@@ -507,6 +507,19 @@ function createFakeSupabase({ today, as = 'doctor', goHelper = true }) {
           done_7: within(7).length, done_28: within(28).length, last_done: ss.map((x) => x.done_on).sort().pop() ?? null,
           hard_7: within(7).filter((x) => x.feeling === 'hard').length };
       }).sort((a, b) => Number(b.uses_go) - Number(a.uses_go) || a.done_7 - b.done_7);
+    },
+    go_access_overview: () => db.patients.filter((p) => !p.archived).map((p) => {
+      const a = db.patient_accounts.find((x) => x.patient_id === p.id);
+      return { patient_id: p.id, patient_name: [p.preferred_name || p.first_name, p.last_name].join(' '), file_no: p.file_no, phone: p.phone ?? null, email: p.email ?? null,
+        registered_at: p.created_at, login: a?.login ?? null, login_email: a?.login_email ?? null, active: a ? a.active : null,
+        must_change_password: a ? a.must_change_password : null, linked_at: a?.created_at ?? null, details_sent_at: a?.details_sent_at ?? null, last_seen_at: a?.last_seen_at ?? null };
+    }).sort((x, y) => x.patient_name.split(' ').pop().localeCompare(y.patient_name.split(' ').pop())),
+    go_details_sent: ({ p_patient_id }) => {
+      if (!me.is_admin) throw new DbError('Not allowed: only an admin can send KN Physio Go sign-in details');
+      const a = db.patient_accounts.find((x) => x.patient_id === p_patient_id);
+      if (!a) throw new DbError('This patient has no KN Physio Go login');
+      a.details_sent_at = now();
+      return null;
     },
     visit_request_list: ({ p_waiting_only }) => db.visit_requests
       .filter((r) => r.status === 'waiting' || !p_waiting_only)
@@ -661,6 +674,7 @@ function createFakeSupabase({ today, as = 'doctor', goHelper = true }) {
           const a = db.patient_accounts.find((x) => x.patient_id === input.patient_id);
           if (!a) return json(404, { error: 'This patient has no KN Physio Go login yet' });
           a.must_change_password = true;
+          a.details_sent_at = null;
           return json(200, { login_email: a.login_email, temporary_password: 'rset-6789-word' });
         }
         return json(400, { error: 'Unknown action' });
