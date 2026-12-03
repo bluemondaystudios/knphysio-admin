@@ -43,6 +43,8 @@ export default defineConfig({
     }),
   ],
   test: {
+    // supabase/functions/go-login imports supabase-js the Deno way; the tests use the app's own copy
+    alias: { 'npm:@supabase/supabase-js@2': '@supabase/supabase-js' },
     include: ['src/**/*.test.ts'],
   },
 });

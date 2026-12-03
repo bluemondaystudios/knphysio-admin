@@ -34,3 +34,6 @@ export function goResetText(o: { firstName: string; login: string; password: str
 
 /** What to show when the go-login helper (Supabase Edge Function) isn't there yet. */
 export const GO_HELPER_MISSING = "The login helper isn't set up in Supabase yet, so this can't be done from here. Create the login yourself in Supabase (steps below), or ask the developer to set up the helper.";
+
+/** When the helper exists but no readable reply came back (no connection, or it failed before answering). */
+export const GO_HELPER_NO_REPLY = "Couldn't get a reply from the login helper. Check your connection and try again. If it keeps happening, ask the developer to look at the go-login function's Logs in Supabase.";

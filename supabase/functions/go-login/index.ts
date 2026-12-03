@@ -9,6 +9,10 @@
 // The admin app calls it with supabase.functions.invoke('go-login', { body }). One file, so it can be pasted into
 // the Supabase dashboard (Edge Functions → Deploy a new function → Via editor). Tested in src/lib/goLoginFunction.test.ts.
 
+// A plain import at the top, so Supabase bundles it when the function is deployed (an import built at run time
+// isn't bundled and fails). The tests map this name to the app's own copy of supabase-js (vite.config.ts).
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
 export type Body =
   | { action: 'create'; patient_id: string; login: string }
   | { action: 'reset'; patient_id: string };
@@ -107,22 +111,30 @@ if (deno) {
     const origin = req.headers.get('origin') ?? '';
     const cors: Record<string, string> = {
       'Access-Control-Allow-Origin': ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0]!,
-      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+      // The headers Supabase's library sends (as in @supabase/supabase-js/cors)
+      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-retry-count, traceparent, tracestate, baggage',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       Vary: 'Origin',
     };
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
     const reply = (r: Result) => new Response(JSON.stringify(r.body), { status: r.status, headers: { ...cors, 'Content-Type': 'application/json' } });
     if (req.method !== 'POST') return reply(err(405, 'Use POST'));
+    // Everything below runs inside try, so any failure still comes back as a readable message with the CORS headers
+    try {
 
+    // Keys: the public key the app itself sent (always one the project accepts), else Supabase's own; the secret key
+    // from the older setting, else the newer SUPABASE_SECRET_KEYS (a JSON list of named keys)
+    const named = (name: string): string | undefined => {
+      const v = deno.env.get(name);
+      if (!v) return undefined;
+      try { const o = JSON.parse(v) as Record<string, string>; return o.default ?? Object.values(o)[0]; } catch { return v; }
+    };
     const url = deno.env.get('SUPABASE_URL');
-    const anon = deno.env.get('SUPABASE_ANON_KEY');
-    const secret = deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const anon = req.headers.get('apikey') || deno.env.get('SUPABASE_ANON_KEY') || named('SUPABASE_PUBLISHABLE_KEYS');
+    const secret = deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || named('SUPABASE_SECRET_KEYS');
     if (!url || !anon || !secret) return reply(err(500, 'The login helper is missing its Supabase keys. Ask the developer to check the function in Supabase.'));
     const auth = req.headers.get('Authorization') ?? '';
     if (!auth.startsWith('Bearer ')) return reply(err(401, 'Sign in again, then try once more'));
-    const spec = 'npm:@supabase/supabase-js@2';
-    const { createClient } = await import(/* @vite-ignore */ spec);
     // As the signed-in admin: the database's rules apply
     const asCaller = createClient(url, anon, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
     // With the secret key: only for creating logins, setting passwords and finding the linked login
@@ -165,10 +177,9 @@ if (deno) {
       },
     };
 
-    try {
       return reply(await handle(await req.json().catch(() => ({})), deps));
     } catch (e) {
-      return reply(err(500, `Something went wrong: ${message(e)}`));
+      return reply(err(500, `Something went wrong in the login helper: ${message(e)}`));
     }
   });
 }
