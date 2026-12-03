@@ -838,6 +838,16 @@ select go_password_changed();
 select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
 select pg_temp.ok(not exists (select 1 from go_access_overview()), 'a stranger sees nothing');
 
+-- ===== The go-login helper's lookup =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select user_id = '00000000-0000-0000-0000-0000000000b1' and login_email = '27821234567@phone.knphysio.online'
+                   from go_account_user('a0000000-0000-0000-0000-000000000001')), 'an admin finds a patient''s login for the helper');
+select pg_temp.ok(not exists (select 1 from go_account_user('a0000000-0000-0000-0000-000000000003')), 'no login, no row');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select * from go_account_user('a0000000-0000-0000-0000-000000000001') $q$, 'only an admin');
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000b1', 'aal1');
+select pg_temp.expect_error($q$ select * from go_account_user('a0000000-0000-0000-0000-000000000001') $q$, 'only an admin');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

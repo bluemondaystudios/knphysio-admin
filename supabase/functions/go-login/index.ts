@@ -25,7 +25,7 @@ export interface Deps {
   deleteUser(id: string): Promise<void>;
   /** link_patient_account(), as the caller; throws with the database's message. */
   link(patientId: string, login: string): Promise<void>;
-  /** The patient's linked login (read with the secret key). */
+  /** The patient's linked login (go_account_user(), as the caller). */
   account(patientId: string): Promise<{ user_id: string; login_email: string } | null>;
   setPassword(userId: string, password: string): Promise<void>;
   /** require_new_password(), as the caller. */
@@ -137,7 +137,7 @@ if (deno) {
     if (!auth.startsWith('Bearer ')) return reply(err(401, 'Sign in again, then try once more'));
     // As the signed-in admin: the database's rules apply
     const asCaller = createClient(url, anon, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
-    // With the secret key: only for creating logins, setting passwords and finding the linked login
+    // With the secret key: only for creating logins and setting passwords
     const admin = createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false } });
 
     const deps: Deps = {
@@ -161,11 +161,11 @@ if (deno) {
         if (error) throw error;
       },
       async account(patientId) {
-        const { data, error } = await admin.from('patient_accounts').select('user_id').eq('patient_id', patientId).maybeSingle();
+        // As the admin, through the database (the secret key can't read the table, by design)
+        const { data, error } = await asCaller.rpc('go_account_user', { p_patient_id: patientId });
         if (error) throw error;
-        if (!data) return null;
-        const u = await admin.auth.admin.getUserById(data.user_id);
-        return { user_id: data.user_id, login_email: u.data.user?.email ?? '' };
+        const row = (data as { user_id: string; login_email: string }[] | null)?.[0];
+        return row ? { user_id: row.user_id, login_email: row.login_email } : null;
       },
       async setPassword(userId, password) {
         const { error } = await admin.auth.admin.updateUserById(userId, { password });
