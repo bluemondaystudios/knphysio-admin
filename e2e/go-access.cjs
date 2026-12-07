@@ -153,6 +153,17 @@ async function startVisit(page, reason) {
     await rec.ctx.close();
   }
 
+  console.log('helper not answering');
+  {
+    const { ctx, page, errors } = await open(browser, 'doctor', { width: 390, height: 844 }, { goHelper: 'down' });
+    await newPatient(page, 'Sizwe', 'Mahlangu', '064 111 2222');
+    await page.getByRole('button', { name: 'Create login for Sizwe' }).click();
+    await page.getByText(/Couldn't get a reply from the login helper/).waitFor();
+    check((await page.getByText(/isn't set up in Supabase yet/).count()) === 0, 'a helper that fails says so, instead of "not set up"');
+    check(errors.length === 0, 'no page errors');
+    await ctx.close();
+  }
+
   console.log('admin, phone, helper not set up yet');
   const { ctx, page, fake, errors } = await open(browser, 'doctor', { width: 390, height: 844 }, { goHelper: false });
   const pid = await newPatient(page, 'Thabo', 'Molefe', '082 123 4567');

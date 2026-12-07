@@ -656,6 +656,7 @@ function createFakeSupabase({ today, as = 'doctor', goHelper = true }) {
       if (path === '/functions/v1/go-login') {
         if (method === 'OPTIONS') return { status: 200, body: 'ok' };
         if (!goHelper) return json(404, { code: 'NOT_FOUND', message: 'Requested function was not found' });
+        if (goHelper === 'down') return { status: 503, body: 'upstream error', contentType: 'text/plain' };
         const input = JSON.parse(body || '{}');
         if (!me.is_admin) return json(403, { error: 'Only an admin can create or reset KN Physio Go logins' });
         const pw = 'test-2345-pass';

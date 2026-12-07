@@ -9,7 +9,7 @@ import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, Clinical
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
 import { receiptPath } from './receipts';
-import { GO_HELPER_MISSING } from './goLogin';
+import { GO_HELPER_MISSING, GO_HELPER_NO_REPLY } from './goLogin';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
@@ -1336,7 +1336,8 @@ async function callGoLogin(body: Record<string, string>): Promise<GoLoginResult>
     status = ctx.status;
     try { message = ((await ctx.json()) as { error?: string }).error ?? ''; } catch { /* not JSON */ }
   }
-  if (!message && (status === 404 || error.name === 'FunctionsFetchError' || error.name === 'FunctionsRelayError')) message = GO_HELPER_MISSING;
+  if (!message && status === 404) message = GO_HELPER_MISSING;
+  if (!message && (status >= 500 || error.name === 'FunctionsFetchError' || error.name === 'FunctionsRelayError')) message = GO_HELPER_NO_REPLY;
   throw Object.assign(new Error(message || error.message), { status });
 }
 
